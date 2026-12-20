@@ -97,11 +97,11 @@ class TrainingMathTest {
     @Test
     fun youtubeEmbedAndContextAndProposalJson() {
         assertEquals(
-            "https://www.youtube.com/embed/rT7DgCr-3pg?rel=0&modestbranding=1",
+            "https://www.youtube-nocookie.com/embed/rT7DgCr-3pg?playsinline=1&rel=0&modestbranding=1",
             TrainingMath.extractYouTubeEmbedUrl("https://www.youtube.com/watch?v=rT7DgCr-3pg")
         )
         assertEquals(
-            "https://www.youtube.com/embed/rT7DgCr-3pg?rel=0&modestbranding=1",
+            "https://www.youtube-nocookie.com/embed/rT7DgCr-3pg?playsinline=1&rel=0&modestbranding=1",
             TrainingMath.extractYouTubeEmbedUrl("https://youtu.be/rT7DgCr-3pg")
         )
         assertNull(TrainingMath.extractYouTubeEmbedUrl("https://example.com/video"))
@@ -146,5 +146,32 @@ class TrainingMathTest {
         assertTrue(ranked.indexOf("gemini-4-hydrogen") < ranked.indexOf("gemini-3.5-flash-lite"))
         assertTrue(ranked.indexOf("gemini-3.5-flash-lite") < ranked.indexOf("gemini-2.5-flash"))
         assertFalse(ranked.any { it.contains("embedding") || it.contains("imagen") || it.contains("tts") || it.contains("gemma") })
+    }
+
+    @Test
+    fun antiCheatLimits_clampAbsurdWeightsAndReps() {
+        assertEquals(700.0, TrainingMath.maxRealisticWeightKg("Жим ногами в тренажёре", "Тренажёр"), 0.01)
+        assertEquals(500.0, TrainingMath.maxRealisticWeightKg("Приседания со штангой", "Штанга"), 0.01)
+        assertEquals(350.0, TrainingMath.maxRealisticWeightKg("Жим штанги лёжа", "Штанга"), 0.01)
+        assertEquals(200.0, TrainingMath.maxRealisticWeightKg("Махи гантелями в стороны", "Гантели"), 0.01)
+
+        assertEquals(500.0, TrainingMath.sanitizeWeight(10_000_000.0, 500.0), 0.01)
+        assertEquals(0.0, TrainingMath.sanitizeWeight(-20.0, 500.0), 0.01)
+        assertEquals(0.0, TrainingMath.sanitizeWeight(Double.NaN, 500.0), 0.01)
+        assertEquals(100, TrainingMath.sanitizeReps(9999))
+        assertEquals(0, TrainingMath.sanitizeReps(-5))
+
+        // Corrupted huge set volume is ignored defensively
+        assertEquals(0.0, TrainingMath.computeSetVolume(10_000_000.0, 8, "N"), 0.01)
+        assertEquals(800.0, TrainingMath.computeSetVolume(100.0, 8, "N"), 0.01)
+        assertEquals(0.0, TrainingMath.epley1RM(10_000_000.0, 5), 0.01)
+
+        // Effort % aggregation excludes warm-ups
+        val effSets = listOf(
+            WorkoutSetEntity(id = 1, sessionId = 1, exerciseId = 1, setNumber = 1, weightKg = 40.0, reps = 10, setType = "W", isCompleted = true),
+            WorkoutSetEntity(id = 2, sessionId = 1, exerciseId = 1, setNumber = 2, weightKg = 80.0, reps = 8, setType = "N", rir = 2, isCompleted = true),
+            WorkoutSetEntity(id = 3, sessionId = 1, exerciseId = 1, setNumber = 3, weightKg = 80.0, reps = 8, setType = "F", rir = 0, isCompleted = true)
+        )
+        assertEquals(89, TrainingMath.computeAvgEffortPercent(effSets))
     }
 }

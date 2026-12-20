@@ -257,7 +257,7 @@ def build_clean_glb():
     print(f"Wrote {OUT_GLB} ({os.path.getsize(OUT_GLB) / (1024*1024):.2f} MB)")
 
 
-# === Russian muscle vocabulary mapping ===
+# === Plain gym-native Russian muscle vocabulary (zero Latin in UI) ===
 KILOVEX_GROUPS = [
     "none",        # 0
     "chest",       # 1
@@ -276,80 +276,146 @@ KILOVEX_GROUPS = [
     "quads",       # 14
     "hamstrings",  # 15
     "calves",      # 16
+    "adductors",   # 17
+    "neck",        # 18
 ]
 
-RU_NAME_MAP = {
-    "sternocleidomastoid": "Грудино-ключично-сосцевидная",
-    "scalenes": "Лестничные мышцы",
-    "splenius_capitis": "Ременная мышца головы",
-    "splenius_cervicis": "Ременная мышца шеи",
-    "levator_scapulae": "Поднимающая лопатку",
-    "deltoid_anterior": "Передняя дельта",
-    "deltoid_lateral": "Средняя дельта",
-    "deltoid_posterior": "Задняя дельта",
-    "supraspinatus": "Надостная мышца",
-    "infraspinatus": "Подостная мышца",
-    "teres_minor": "Малая круглая мышца",
-    "subscapularis": "Подлопаточная мышца",
-    "pectoralis_major_clavicular": "Большая грудная (верх)",
-    "pectoralis_major_sternocostal": "Большая грудная (середина)",
-    "pectoralis_major_abdominal": "Большая грудная (низ)",
-    "pectoralis_minor": "Малая грудная",
-    "serratus_anterior": "Передняя зубчатая",
-    "trapezius_upper": "Верх трапеции",
-    "trapezius_middle": "Середина трапеции",
-    "trapezius_lower": "Низ трапеции",
-    "latissimus_dorsi": "Широчайшая мышца спины",
-    "teres_major": "Большая круглая мышца",
-    "rhomboid_major": "Большая ромбовидная",
-    "rhomboid_minor": "Малая ромбовидная",
-    "iliocostalis": "Подвздошно-рёберная (разгибатель)",
-    "longissimus": "Длиннейшая мышца спины",
-    "spinalis": "Остистая мышца спины",
-    "erector_spinae": "Разгибатель позвоночника",
-    "quadratus_lumborum": "Квадратная поясницы",
-    "rectus_abdominis": "Прямая мышца живота",
-    "external_oblique": "Наружная косая живота",
-    "internal_oblique": "Внутренняя косая живота",
-    "transversus_abdominis": "Поперечная живота",
-    "gluteus_maximus": "Большая ягодичная",
-    "gluteus_medius": "Средняя ягодичная",
-    "gluteus_minimus": "Малая ягодичная",
-    "tensor_fasciae_latae": "Напрягатель широкой фасции",
-    "rectus_femoris": "Прямая мышца бедра",
-    "vastus_lateralis": "Латеральная головка квадрицепса",
-    "vastus_medialis": "Медиальная головка квадрицепса",
-    "vastus_intermedius": "Промежуточная головка квадрицепса",
-    "sartorius": "Портняжная мышца",
-    "adductor_longus": "Длинная приводящая",
-    "adductor_brevis": "Короткая приводящая",
-    "adductor_magnus": "Большая приводящая",
-    "gracilis": "Тонкая мышца бедра",
-    "pectineus": "Гребенчатая мышца",
-    "biceps_femoris_long": "Бицепс бедра (длинная)",
-    "biceps_femoris_short": "Бицепс бедра (короткая)",
-    "semitendinosus": "Полусухожильная мышца",
-    "semimembranosus": "Полуперепончатая мышца",
-    "gastrocnemius_medial": "Икроножная (медиальная)",
-    "gastrocnemius_lateral": "Икроножная (латеральная)",
-    "soleus": "Камбаловидная мышца",
-    "tibialis_anterior": "Передняя большеберцовая",
-    "peroneus_longus": "Длинная малоберцовая",
-    "fibularis_longus": "Длинная малоберцовая",
-    "biceps_brachii_long": "Бицепс (длинная головка)",
-    "biceps_brachii_short": "Бицепс (короткая головка)",
-    "brachialis": "Брахиалис (плечевая)",
-    "coracobrachialis": "Клювовидно-плечевая",
-    "triceps_long": "Трицепс (длинная головка)",
-    "triceps_lateral": "Трицепс (латеральная)",
-    "triceps_medial": "Трицепс (медиальная)",
-    "brachioradialis": "Плечелучевая (предплечье)",
-    "flexor_carpi_radialis": "Сгибатель запястья",
-    "flexor_carpi_ulnaris": "Локтевой сгибатель запястья",
-    "extensor_carpi_radialis_longus": "Разгибатель запястья",
-    "extensor_digitorum": "Разгибатель пальцев",
-    "pronator_teres_humeral": "Круглый пронатор",
-    "pronator_teres_ulnar": "Круглый пронатор",
+# Maps leaf part_id (or muscle_id) -> (plain Russian name, short biomechanical function)
+RU_PART_INFO = {
+    # Neck
+    "sternocleidomastoid": ("Передняя боковая шея", "Наклоняет и поворачивает голову"),
+    "scalenus_anterior": ("Глубокие мышцы шеи", "Стабилизирует и наклоняет шею"),
+    "scalenus_medius": ("Глубокие мышцы шеи", "Стабилизирует и наклоняет шею"),
+    "scalenus_posterior": ("Глубокие мышцы шеи", "Стабилизирует и наклоняет шею"),
+    "splenius_capitis": ("Задняя поверхность шеи", "Разгибает шею и держит осанку"),
+    "splenius_cervicis": ("Задняя поверхность шеи", "Разгибает и поворачивает шею"),
+    "levator_scapulae": ("Мышца между шеей и лопаткой", "Поднимает угол лопатки вверх"),
+    "longus_colli": ("Глубокие сгибатели шеи", "Сгибает и стабилизирует шею"),
+    "longus_capitis": ("Глубокие сгибатели шеи", "Сгибает голову вперёд"),
+    # Shoulders
+    "deltoid_anterior": ("Передние дельты", "Поднимает руку вперёд, помогает в жимах"),
+    "deltoid_lateral": ("Средние дельты", "Отводит руку в сторону, даёт ширину плеч"),
+    "deltoid_posterior": ("Задние дельты", "Отводит руку назад в тягах и махах"),
+    "supraspinatus": ("Глубокая мышца плеча", "Запускает подъём руки и держит сустав"),
+    "infraspinatus": ("Задняя стабилизирующая плеча", "Вращает плечо наружу, бережёт сустав"),
+    "teres_minor": ("Задняя стабилизирующая плеча", "Стабилизирует и вращает плечо наружу"),
+    "subscapularis": ("Внутренняя стабилизирующая плеча", "Вращает плечо внутрь и держит сустав"),
+    # Chest
+    "pectoralis_major_clavicular": ("Верх груди", "Сводит руки вперёд и вверх (наклонные жимы)"),
+    "pectoralis_major_sternocostal": ("Середина груди", "Толкает вес вперёд и сводит руки"),
+    "pectoralis_major_abdominal": ("Низ груди", "Опускает и сводит руки (брусья, нижний жим)"),
+    "pectoralis_minor": ("Глубокая мышца груди", "Тянет лопатку вперёд и вниз"),
+    "subclavius": ("Мышца под ключицей", "Стабилизирует ключицу в жимах и тягах"),
+    "serratus_anterior": ("Боковая грудь (зубчатая)", "Прижимает лопатку к рёбрам в жимах"),
+    "external_intercostals": ("Межрёберные мышцы", "Раскрывают грудную клетку на вдохе"),
+    "internal_intercostals": ("Межрёберные мышцы", "Помогают жёсткому выдоху под нагрузкой"),
+    "innermost_intercostals": ("Межрёберные мышцы", "Стабилизируют рёбра и корпус"),
+    # Upper back
+    "trapezius_upper": ("Верх трапеций", "Поднимает плечи вверх (шраги, становая)"),
+    "trapezius_middle": ("Середина трапеций", "Сводит лопатки к позвоночнику в тягах"),
+    "trapezius_lower": ("Низ трапеций", "Опускает лопатки и держит спину ровной"),
+    "latissimus_dorsi": ("Широчайшие спины", "Тянет локоть вниз и к корпусу (подтягивания)"),
+    "teres_major": ("Верх широчайших (под мышкой)", "Помогает тянуть локоть к телу и назад"),
+    "rhomboid_major": ("Между лопатками (ромбовидные)", "Сводит лопатки в горизонтальных тягах"),
+    "rhomboid_minor": ("Между лопатками (ромбовидные)", "Сводит и прижимает лопатки к спине"),
+    "serratus_posterior_superior": ("Глубокий верх спины", "Стабилизирует верх грудной клетки"),
+    "serratus_posterior_inferior": ("Глубокий низ грудной спины", "Стабилизирует низ рёбер в тягах"),
+    "semispinalis": ("Глубокие мышцы спины", "Разгибают верх спины и шею"),
+    # Lower back
+    "iliocostalis": ("Поясница (столбы спины)", "Держит спину прямой в приседе и тяге"),
+    "longissimus": ("Поясница (разгибатели)", "Разгибает корпус и держит нейтральную спину"),
+    "spinalis": ("Вдоль позвоночника", "Стабилизирует позвоночник под весом"),
+    "multifidus": ("Глубокая стабилизация поясницы", "Фиксирует позвонки от скручивания"),
+    "rotatores": ("Глубокая стабилизация поясницы", "Держат позвонки при поворотах"),
+    "quadratus_lumborum": ("Боковая поясница", "Стабилизирует таз и поясницу сбоку"),
+    # Abs & core
+    "rectus_abdominis": ("Прямой пресс (кубики)", "Сгибает корпус и держит напряжение кора"),
+    "external_oblique": ("Косые мышцы живота", "Скручивают корпус и гасят наклон в сторону"),
+    "internal_oblique": ("Глубокие косые живота", "Поворачивают корпус и держат кор жёстким"),
+    "transversus_abdominis": ("Глубокий пресс (корсет)", "Стягивает живот и держит внутрибрюшное давление"),
+    # Hip flexors
+    "psoas_major": ("Сгибатель бедра (подвздошно-поясничная)", "Поднимает колено к груди"),
+    "iliacus": ("Сгибатель бедра", "Поднимает бедро вперёд при ходьбе и беге"),
+    "sartorius": ("Передняя диагональная мышца бедра", "Сгибает бедро и помогает в выпадах"),
+    # Glutes
+    "gluteus_maximus": ("Большая ягодичная", "Мощно разгибает таз в приседе, тяге и мостике"),
+    "gluteus_medius": ("Верх/бок ягодиц", "Отводит бедро и не даёт колену заваливаться"),
+    "gluteus_minimus": ("Бок ягодиц (глубокая)", "Стабилизирует таз в приседе и выпадах"),
+    "tensor_fasciae_latae": ("Боковая мышца бедра", "Стабилизирует таз и колено снаружи"),
+    "piriformis": ("Глубокая мышца ягодицы", "Вращает бедро наружу и держит таз"),
+    "gemellus_superior": ("Глубокие мышцы ягодиц", "Стабилизируют тазобедренный сустав"),
+    "obturator_internus": ("Глубокие мышцы ягодиц", "Вращают и фиксируют бедро в суставе"),
+    "gemellus_inferior": ("Глубокие мышцы ягодиц", "Стабилизируют тазобедренный сустав"),
+    "obturator_externus": ("Глубокие мышцы ягодиц", "Держат головку бедра в суставе"),
+    "quadratus_femoris": ("Глубокие мышцы ягодиц", "Помогают вращать бедро наружу"),
+    # Quads
+    "rectus_femoris": ("Прямая мышца квадрицепса", "Разгибает колено и сгибает бедро (центр)"),
+    "vastus_lateralis": ("Внешняя часть квадрицепса", "Разгибает колено, даёт ширину бедра"),
+    "vastus_medialis": ("Внутренняя капля квадрицепса", "Разгибает и стабилизирует колено снизу"),
+    "vastus_intermedius": ("Глубокая часть квадрицепса", "Разгибает колено в приседе и жиме ногами"),
+    # Adductors (Inner thigh)
+    "adductor_longus": ("Внутренняя часть бедра", "Сводит бедро к центру и стабилизирует присед"),
+    "adductor_brevis": ("Внутренняя часть бедра", "Сводит ноги в тренажёре и глубоком приседе"),
+    "adductor_magnus": ("Внутренняя часть бедра (крупная)", "Сводит бедро и мощно помогает вставать из приседа"),
+    "gracilis": ("Внутренняя линия бедра", "Сводит бедро и слегка сгибает колено"),
+    "pectineus": ("Верх внутренней части бедра", "Сводит и слегка поднимает бедро"),
+    # Hamstrings
+    "biceps_femoris_long": ("Внешний бицепс бедра", "Разгибает таз в тягах и сгибает колено"),
+    "biceps_femoris_short": ("Внешний бицепс бедра (короткий)", "Сгибает колено в тренажёрах"),
+    "semitendinosus": ("Внутренняя задняя часть бедра", "Сгибает колено и помогает в румынской тяге"),
+    "semimembranosus": ("Внутренняя задняя часть бедра", "Мощно разгибает таз и сгибает колено"),
+    # Calves & shins
+    "gastrocnemius_medial": ("Внутренняя часть икры", "Поднимает на носок с прямыми ногами"),
+    "gastrocnemius_lateral": ("Внешняя часть икры", "Поднимает на носок с прямыми ногами"),
+    "soleus": ("Нижняя часть икры (камбаловидная)", "Работает в подъёмах на носки сидя"),
+    "plantaris": ("Глубокая мышца голени", "Помогает сгибать стопу и колено"),
+    "popliteus": ("Мышца под коленом", "Стабилизирует коленный сустав сзади"),
+    "tibialis_posterior": ("Глубокая мышца голени", "Держит свод стопы и стабилизирует голеностоп"),
+    "flexor_digitorum_longus": ("Глубокая мышца голени", "Помогает толкаться стопой от пола"),
+    "flexor_hallucis_longus": ("Глубокая мышца голени", "Помогает мощно отталкиваться большим пальцем"),
+    "tibialis_anterior": ("Передняя часть голени", "Тянет носок на себя и стабилизирует шаг"),
+    "extensor_digitorum_longus": ("Передняя часть голени", "Поднимает стопу и пальцы вверх"),
+    "extensor_hallucis_longus": ("Передняя часть голени", "Поднимает стопу вверх"),
+    "fibularis_longus": ("Боковая часть голени", "Удерживает голеностоп от подворота"),
+    "fibularis_brevis": ("Боковая часть голени", "Стабилизирует стопу снаружи"),
+    "fibularis_tertius": ("Боковая часть голени", "Стабилизирует голеностоп"),
+    # Biceps & front arm
+    "biceps_brachii_long": ("Длинная головка бицепса", "Сгибает руку и формирует пик бицепса"),
+    "biceps_brachii_short": ("Короткая головка бицепса", "Сгибает руку и даёт объём спереди"),
+    "brachialis": ("Нижний бицепс (брахиалис)", "Мощно сгибает локоть, выталкивает бицепс вверх"),
+    "coracobrachialis": ("Внутренний верх руки", "Приводит плечо к телу в жимах и сведениях"),
+    # Triceps
+    "triceps_long": ("Длинная головка трицепса", "Разгибает локоть, лучше всего тянется над головой"),
+    "triceps_lateral": ("Внешняя головка трицепса", "Разгибает локоть, даёт подкову сбоку"),
+    "triceps_medial": ("Внутренняя головка трицепса", "Дожимает локоть в конце каждого жима"),
+    "anconeus": ("Мышца у локтя", "Помогает разгибать и стабилизировать локоть"),
+    # Forearms & hands
+    "brachioradialis": ("Верх предплечья", "Сгибает руку нейтральным хватом (молотки)"),
+    "pronator_teres_humeral": ("Внутреннее предплечье", "Вращает кисть ладонью вниз"),
+    "pronator_teres_ulnar": ("Внутреннее предплечье", "Вращает кисть ладонью вниз"),
+    "flexor_carpi_radialis": ("Сгибатель запястья", "Укрепляет хват и сгибает кисть"),
+    "palmaris_longus": ("Внутреннее предплечье", "Помогает жёсткому хвату штанги"),
+    "flexor_carpi_ulnaris_humeral": ("Сгибатель запястья", "Держит жёсткий хват в тягах"),
+    "flexor_carpi_ulnaris_ulnar": ("Сгибатель запястья", "Держит жёсткий хват в тягах"),
+    "flexor_digitorum_superficialis_humeroulnar": ("Сгибатели пальцев", "Отвечают за силу хвата"),
+    "flexor_digitorum_superficialis_radial": ("Сгибатели пальцев", "Отвечают за силу хвата"),
+    "flexor_digitorum_profundus": ("Глубокие сгибатели пальцев", "Держат гриф и гантели на тяжёлых подходах"),
+    "flexor_pollicis_longus": ("Мышца хвата (большой палец)", "Фиксирует замок хвата на грифе"),
+    "pronator_quadratus": ("Глубокое запястье", "Стабилизирует предплечье у кисти"),
+    "extensor_carpi_radialis_longus": ("Тыльная часть предплечья", "Держит кисть ровной в жимах"),
+    "extensor_carpi_radialis_brevis": ("Тыльная часть предплечья", "Стабилизирует запястье"),
+    "extensor_digitorum": ("Внешняя часть предплечья", "Разгибает пальцы и укрепляет баланс хвата"),
+    "extensor_digiti_minimi": ("Внешняя часть предплечья", "Помогает разгибанию пальцев"),
+    "extensor_carpi_ulnaris_humeral": ("Внешняя часть предплечья", "Фиксирует запястье от завала"),
+    "extensor_carpi_ulnaris_ulnar": ("Внешняя часть предплечья", "Фиксирует запястье от завала"),
+    "supinator": ("Глубокая мышца предплечья", "Разворачивает кисть ладонью вверх"),
+    "abductor_pollicis_longus": ("Внешняя часть предплечья", "Фиксирует большой палец"),
+    "extensor_pollicis_brevis": ("Тыльная часть предплечья", "Стабилизирует кисть"),
+    "extensor_pollicis_longus": ("Тыльная часть предплечья", "Стабилизирует кисть"),
+    "extensor_indicis": ("Тыльная часть предплечья", "Помогает разгибать кисть и пальцы"),
+    "thenar_muscles": ("Мышцы ладони", "Помогают сжимать гриф"),
+    "hypothenar_muscles": ("Мышцы ладони", "Помогают сжимать гриф"),
+    "hand_interossei": ("Мелкие мышцы кисти", "Держат хват и баланс пальцев"),
 }
 
 
@@ -359,18 +425,20 @@ def map_group_id(part_id: str, muscle_id: str, group: str) -> str:
     if part_id == "deltoid_posterior": return "rear_delts"
     if muscle_id in ("supraspinatus", "infraspinatus", "teres_minor"): return "rear_delts"
     if muscle_id == "subscapularis": return "front_delts"
-    if muscle_id in ("trapezius",): return "traps"
+    if muscle_id == "trapezius": return "traps"
+    if part_id == "levator_scapulae": return "traps"
     if muscle_id in ("latissimus_dorsi", "teres_major"): return "lats"
     if muscle_id in ("rhomboids", "semispinalis", "serratus_posterior_superior", "serratus_posterior_inferior"): return "mid_back"
     if group == "chest": return "chest"
-    if group == "neck": return "traps"
+    if group == "neck": return "neck"
     if group == "lower_back": return "lower_back"
     if group == "abs": return "abs"
     if group == "arms_front": return "biceps"
     if group == "arms_back": return "triceps"
     if group in ("forearms", "hands"): return "forearms"
     if group == "glutes": return "glutes"
-    if group in ("quads", "hip_flexors", "adductors"): return "quads"
+    if group == "adductors": return "adductors"
+    if group in ("quads", "hip_flexors"): return "quads"
     if group == "hamstrings": return "hamstrings"
     if group in ("calves", "shins"): return "calves"
     if group == "upper_back": return "mid_back"
@@ -391,26 +459,27 @@ def build_muscles_ru():
         kv_group = map_group_id(pid, mid, orig_group)
         kv_idx = KILOVEX_GROUPS.index(kv_group) if kv_group in KILOVEX_GROUPS else 0
 
-        en_name = (p.get("names", {}).get("en", {}).get("primary")
-                   or m.get("names", {}).get("en", {}).get("primary")
-                   or pid.replace("_", " ").title())
-        latin = p.get("latin") or m.get("latin") or ""
-        ru_base = RU_NAME_MAP.get(pid) or RU_NAME_MAP.get(mid) or en_name
+        ru_name, func_ru = RU_PART_INFO.get(
+            pid,
+            RU_PART_INFO.get(mid, ("Мышца тела", "Участвует в движении и стабилизации"))
+        )
+        pair_id = leaf_idx + 1  # 1..119, symmetric L+R pair
 
         for side in (0, 1):
             code = 1 + 2 * leaf_idx + side
             parts_out[str(code)] = {
                 "groupId": kv_group,
                 "groupIndex": kv_idx,
-                "nameRu": ru_base,
-                "latin": latin,
+                "pairId": pair_id,
+                "nameRu": ru_name,
+                "funcRu": func_ru,
                 "side": "L" if side == 0 else "R",
             }
 
     out = {"groups": KILOVEX_GROUPS, "parts": parts_out}
     with open(OUT_MUSCLES, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"Wrote {OUT_MUSCLES} ({len(parts_out)} encoded part IDs)")
+    print(f"Wrote {OUT_MUSCLES} ({len(parts_out)} encoded part IDs, {len(KILOVEX_GROUPS)} groups)")
 
 
 if __name__ == "__main__":

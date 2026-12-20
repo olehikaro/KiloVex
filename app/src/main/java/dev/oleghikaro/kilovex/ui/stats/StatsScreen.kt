@@ -71,6 +71,8 @@ import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.components.ChartPoint
 import dev.oleghikaro.kilovex.ui.components.ProgressChart
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
+import dev.oleghikaro.kilovex.ui.workout.WorkoutResultsData
+import dev.oleghikaro.kilovex.ui.workout.WorkoutResultsScreen
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -82,7 +84,10 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(graph: AppGraph) {
+fun StatsScreen(
+    graph: AppGraph,
+    onAskAi: (String) -> Unit = {}
+) {
     val scope = rememberCoroutineScope()
     val sessions by graph.db.workoutDao().observeCompletedSessions().collectAsState(initial = emptyList())
     val allSets by graph.db.workoutDao().observeAllSets().collectAsState(initial = emptyList())
@@ -369,25 +374,23 @@ fun StatsScreen(graph: AppGraph) {
     }
 
     selectedSession?.let { s ->
-        val exMap = exercises.associate { it.id to it.name }
-        val sSets = allSets.filter { it.sessionId == s.id && it.isCompleted }
-        ModalBottomSheet(onDismissRequest = { selectedSession = null }, containerColor = KiloColors.Surface) {
-            Column(modifier = Modifier.padding(16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(s.title, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Время: ${TrainingMath.formatDuration(s.durationSeconds)} • Тоннаж: ${TrainingMath.formatWeight(s.totalVolumeKg)} кг",
-                    color = KiloColors.Ember,
-                    fontSize = 13.sp
-                )
-                sSets.groupBy { it.exerciseId }.forEach { (exId, list) ->
-                    Text(exMap[exId] ?: "#$exId", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        list.joinToString(", ") { "${TrainingMath.formatWeight(it.weightKg)}×${it.reps}${if (it.isPR) " 🏆" else ""}" },
-                        color = KiloColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
+        val exById = remember(exercises) { exercises.associateBy { it.id } }
+        val sSets = remember(s.id, allSets) { allSets.filter { it.sessionId == s.id && it.isCompleted } }
+        val resultsData = remember(s, sSets, exById, muscleLinks) {
+            WorkoutResultsData.fromSession(s, sSets, exById, muscleLinks)
+        }
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { selectedSession = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            WorkoutResultsScreen(
+                data = resultsData,
+                onDone = { selectedSession = null },
+                onAskAi = { prompt ->
+                    selectedSession = null
+                    onAskAi(prompt)
                 }
-            }
+            )
         }
     }
 
@@ -428,6 +431,7 @@ private fun AddBodyMetricDialog(
     var biceps by remember { mutableStateOf("") }
     var thigh by remember { mutableStateOf("") }
     var photoUri by remember { mutableStateOf<String?>(null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) photoUri = uri.toString()
@@ -440,22 +444,25 @@ private fun AddBodyMetricDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
-                    value = weight, onValueChange = { weight = it },
-                    label = { Text("Вес тела (кг) *") }, singleLine = true,
+                    value = weight, onValueChange = { weight = it; validationError = null },
+                    label = { Text("Вес тела (кг, 30–250) *") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
                 OutlinedTextField(
-                    value = fat, onValueChange = { fat = it },
-                    label = { Text("% жира") }, singleLine = true,
+                    value = fat, onValueChange = { fat = it; validationError = null },
+                    label = { Text("% жира (3–60)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = chest, onValueChange = { chest = it }, label = { Text("Грудь") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(value = waist, onValueChange = { waist = it }, label = { Text("Талия") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(value = chest, onValueChange = { chest = it; validationError = null }, label = { Text("Грудь") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(value = waist, onValueChange = { waist = it; validationError = null }, label = { Text("Талия") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = biceps, onValueChange = { biceps = it }, label = { Text("Бицепс") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    OutlinedTextField(value = thigh, onValueChange = { thigh = it }, label = { Text("Бедро") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(value = biceps, onValueChange = { biceps = it; validationError = null }, label = { Text("Бицепс") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(value = thigh, onValueChange = { thigh = it; validationError = null }, label = { Text("Бедро") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                }
+                if (validationError != null) {
+                    Text(validationError!!, fontSize = 11.sp, color = KiloColors.Crimson)
                 }
                 OutlinedButton(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -472,18 +479,32 @@ private fun AddBodyMetricDialog(
                 enabled = weight.replace(',', '.').toDoubleOrNull() != null,
                 onClick = {
                     val w = weight.replace(',', '.').toDouble()
-                    onSave(
-                        BodyMetricEntity(
-                            dateMillis = System.currentTimeMillis(),
-                            weightKg = w,
-                            bodyFatPercent = fat.replace(',', '.').toDoubleOrNull(),
-                            chestCm = chest.replace(',', '.').toDoubleOrNull(),
-                            waistCm = waist.replace(',', '.').toDoubleOrNull(),
-                            bicepsCm = biceps.replace(',', '.').toDoubleOrNull(),
-                            thighCm = thigh.replace(',', '.').toDoubleOrNull(),
-                            photoUri = photoUri
+                    val f = fat.replace(',', '.').toDoubleOrNull()
+                    val c = chest.replace(',', '.').toDoubleOrNull()
+                    val wa = waist.replace(',', '.').toDoubleOrNull()
+                    val bi = biceps.replace(',', '.').toDoubleOrNull()
+                    val th = thigh.replace(',', '.').toDoubleOrNull()
+                    val badMeasure = listOfNotNull(c, wa, bi, th).any { it < 15.0 || it > 220.0 }
+                    when {
+                        w < TrainingMath.MIN_BODY_WEIGHT_KG || w > TrainingMath.MAX_BODY_WEIGHT_KG ->
+                            validationError = "Укажи реальный вес тела: 30–250 кг"
+                        f != null && (f < 3.0 || f > 60.0) ->
+                            validationError = "% жира должен быть в пределах 3–60%"
+                        badMeasure ->
+                            validationError = "Обхваты должны быть в пределах 15–220 см"
+                        else -> onSave(
+                            BodyMetricEntity(
+                                dateMillis = System.currentTimeMillis(),
+                                weightKg = w,
+                                bodyFatPercent = f,
+                                chestCm = c,
+                                waistCm = wa,
+                                bicepsCm = bi,
+                                thighCm = th,
+                                photoUri = photoUri
+                            )
                         )
-                    )
+                    }
                 }
             ) { Text("Сохранить") }
         },

@@ -187,8 +187,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(onClick = {
-                    val w = weightDraft.replace(',', '.').toDoubleOrNull() ?: profile.weightKg
-                    graph.prefs.saveProfile(UserProfile(w, goalDraft, expDraft, injuriesDraft.trim()))
+                    val raw = weightDraft.replace(',', '.').toDoubleOrNull()
+                    if (raw == null || raw < dev.oleghikaro.kilovex.domain.TrainingMath.MIN_BODY_WEIGHT_KG || raw > dev.oleghikaro.kilovex.domain.TrainingMath.MAX_BODY_WEIGHT_KG) {
+                        onToast("Укажи реальный вес тела: 30–250 кг")
+                        return@Button
+                    }
+                    graph.prefs.saveProfile(UserProfile(raw, goalDraft, expDraft, injuriesDraft.trim()))
                     onToast("Профиль сохранён")
                 }) { Text("Сохранить профиль") }
             }

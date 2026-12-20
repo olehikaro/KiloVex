@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Person
@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     WORKOUT("workout", "Треня", Icons.Default.FitnessCenter),
-    ATLAS("atlas", "Атлас", Icons.Default.AccessibilityNew),
+    ATLAS("atlas", "База", Icons.AutoMirrored.Filled.MenuBook),
     STATS("stats", "Прогресс", Icons.AutoMirrored.Filled.ShowChart),
     COACH("coach", "Тренер", Icons.Default.AutoAwesome),
     SETTINGS("settings", "Профиль", Icons.Default.Person)
@@ -75,9 +75,19 @@ fun MainScreen(graph: AppGraph) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingAtlasMuscle by remember { mutableStateOf<String?>(null) }
+    var pendingCoachPrompt by remember { mutableStateOf<String?>(null) }
 
     fun showToast(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    fun openCoachWithPrompt(prompt: String) {
+        pendingCoachPrompt = prompt
+        navController.navigate(Dest.COACH.route) {
+            popUpTo(Dest.WORKOUT.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
     }
 
     Scaffold(
@@ -126,22 +136,32 @@ fun MainScreen(graph: AppGraph) {
                                 launchSingleTop = true
                                 restoreState = true
                             }
-                        }
+                        },
+                        onAskAi = ::openCoachWithPrompt,
+                        onToast = ::showToast
                     )
                 }
                 composable(Dest.ATLAS.route) {
                     AtlasScreen(
                         graph = graph,
                         initialMuscleFilter = pendingAtlasMuscle,
-                        onConsumeFilter = { pendingAtlasMuscle = null }
+                        onConsumeFilter = { pendingAtlasMuscle = null },
+                        onAskAi = ::openCoachWithPrompt
                     )
                 }
-                composable(Dest.STATS.route) { StatsScreen(graph) }
+                composable(Dest.STATS.route) {
+                    StatsScreen(
+                        graph = graph,
+                        onAskAi = ::openCoachWithPrompt
+                    )
+                }
                 composable(Dest.COACH.route) {
                     CoachScreen(
                         graph = graph,
                         onOpenSettings = { navController.navigate(Dest.SETTINGS.route) { launchSingleTop = true } },
-                        onMessageToast = ::showToast
+                        onMessageToast = ::showToast,
+                        initialPrompt = pendingCoachPrompt,
+                        onConsumeInitialPrompt = { pendingCoachPrompt = null }
                     )
                 }
                 composable(Dest.SETTINGS.route) {

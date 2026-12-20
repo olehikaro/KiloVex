@@ -1,10 +1,7 @@
 package dev.oleghikaro.kilovex.ui.components
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,9 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,15 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
@@ -108,7 +104,7 @@ fun ExerciseThumb(
 @Composable
 fun MuscleExercisesSheetContent(
     muscleNameRu: String,
-    latin: String,
+    funcRu: String,
     effectiveSets: Float,
     exercisesWithRole: List<Pair<ExerciseEntity, String>>, // role: PRIMARY | SECONDARY | STABILIZER
     onPickExercise: (ExerciseEntity) -> Unit
@@ -120,16 +116,16 @@ fun MuscleExercisesSheetContent(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(muscleNameRu, style = MaterialTheme.typography.titleLarge)
-            if (latin.isNotBlank()) {
-                Text(latin, fontSize = 12.sp, fontStyle = FontStyle.Italic, color = Color(0xFF00D1FF))
+            if (funcRu.isNotBlank()) {
+                Text(funcRu, fontSize = 12.sp, color = Color(0xFF56D8F8))
             }
             Text(
                 "${exercisesWithRole.size} упр.  ·  ${String.format(Locale.US, "%.1f", effectiveSets)} эфф. подх. за период",
                 fontSize = 12.sp,
                 color = KiloColors.TextSecondary,
-                modifier = Modifier.padding(top = 2.dp)
+                modifier = Modifier.padding(top = 1.dp)
             )
         }
 
@@ -198,18 +194,17 @@ fun MuscleExercisesSheetContent(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ExerciseDetailSheet(
     exercise: ExerciseEntity,
     muscleLinks: List<ExerciseMuscleCrossRef>,
     progressPoints: List<ChartPoint>,
-    onSaveNote: (String) -> Unit
+    onSaveNote: (String) -> Unit,
+    onAskAiBiomechanics: ((ExerciseEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    var showPlayer by remember { mutableStateOf(false) }
     var noteDraft by remember(exercise.id, exercise.personalNote) { mutableStateOf(exercise.personalNote) }
-    val embedUrl = remember(exercise.videoUrl) { TrainingMath.extractYouTubeEmbedUrl(exercise.videoUrl) }
+    val videoId = remember(exercise.videoUrl) { TrainingMath.extractYouTubeVideoId(exercise.videoUrl) }
     val images = remember(exercise.imageUrlsCsv) { allImageUrls(exercise.imageUrlsCsv) }
 
     Column(
@@ -305,42 +300,126 @@ fun ExerciseDetailSheet(
             }
         }
 
-        // Embedded video guide
+        // Clean 16:9 YouTube preview card (instant, zero WebView Error 153 / blank box)
         if (exercise.videoUrl.isNotBlank()) {
-            if (showPlayer && embedUrl != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            webViewClient = WebViewClient()
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            loadUrl(embedUrl)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(14.dp))
-                )
+            val openVideo = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(exercise.videoUrl)))
+                }
+                Unit
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (embedUrl != null) {
-                    Button(
-                        onClick = { showPlayer = !showPlayer },
-                        modifier = Modifier.weight(1f)
+            if (videoId != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF141926), Color(0xFF0A0D14))
+                            )
+                        )
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                        .clickable { openVideo() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    SubcomposeAsyncImage(
+                        model = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                        contentDescription = "Превью видео: ${exercise.name}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        loading = {
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(Color(0xFF101520))
+                            )
+                        },
+                        error = {
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(
+                                    Brush.linearGradient(listOf(Color(0xFF161C2C), Color(0xFF0B0E16)))
+                                )
+                            )
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.34f))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(KiloColors.Crimson)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.PlayCircle, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (showPlayer) "Скрыть видео" else "Смотреть технику")
+                        Icon(Icons.Default.PlayCircle, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Text("Смотреть на YouTube", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+            } else {
                 OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(exercise.videoUrl)))
-                        }
-                    }
+                    onClick = openVideo,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("YouTube")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Открыть видео на YouTube")
+                }
+            }
+        }
+
+        // Biomechanics card (offline)
+        if (exercise.resistanceProfile.isNotBlank() || exercise.biomechanicsJoint.isNotBlank() || exercise.biomechanicsAngles.isNotBlank()) {
+            val profileColor = when (exercise.resistanceProfile) {
+                "В растяжении" -> KiloColors.Crimson
+                "В середине" -> KiloColors.Ember
+                "В сокращении" -> KiloColors.Amber
+                else -> KiloColors.Sky
+            }
+            Surface(
+                color = KiloColors.Card,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("БИОМЕХАНИКА", style = KiloColors.SectionCaps)
+                        if (exercise.resistanceProfile.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(profileColor.copy(alpha = 0.16f))
+                                    .border(1.dp, profileColor.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(exercise.resistanceProfile, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = profileColor)
+                            }
+                        }
+                    }
+                    if (exercise.biomechanicsJoint.isNotBlank()) {
+                        Text("Движение суставов", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = KiloColors.TextMuted)
+                        Text(exercise.biomechanicsJoint, style = MaterialTheme.typography.bodyMedium, color = KiloColors.TextPrimary)
+                    }
+                    if (exercise.biomechanicsAngles.isNotBlank()) {
+                        Text("Углы и пропорции", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = KiloColors.TextMuted, modifier = Modifier.padding(top = 2.dp))
+                        Text(exercise.biomechanicsAngles, style = MaterialTheme.typography.bodyMedium, color = KiloColors.TextSecondary)
+                    }
+                    if (onAskAiBiomechanics != null) {
+                        OutlinedButton(
+                            onClick = { onAskAiBiomechanics(exercise) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Разобрать биомеханику с ИИ →", fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }

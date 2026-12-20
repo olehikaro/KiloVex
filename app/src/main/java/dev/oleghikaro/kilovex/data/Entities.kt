@@ -22,7 +22,10 @@ data class ExerciseEntity(
     val imageUrlsCsv: String = "",
     val videoUrl: String = "",
     val personalNote: String = "",
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val resistanceProfile: String = "",
+    val biomechanicsJoint: String = "",
+    val biomechanicsAngles: String = ""
 )
 
 @Entity(

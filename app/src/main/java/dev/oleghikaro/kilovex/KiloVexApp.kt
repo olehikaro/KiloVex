@@ -31,8 +31,37 @@ class AppGraph(app: Application) {
                 db.templateDao().deleteByExactNames(dev.oleghikaro.kilovex.data.SeedData.legacyStarterTemplateNames)
                 prefs.markStarterTemplatesCleaned()
             }
+            if (!prefs.didSanitizeCheatData()) {
+                sanitizeCheatData()
+                prefs.markSanitizedCheatData()
+            }
             _ready.value = true
             ReminderWorker.schedule(app, prefs.reminders.value.enabled)
+        }
+    }
+
+    private suspend fun sanitizeCheatData() {
+        val wDao = db.workoutDao()
+        val allSets = wDao.getAllSets()
+        val touchedSessionIds = mutableSetOf<Long>()
+        for (s in allSets) {
+            val badWeight = s.weightKg.isNaN() || s.weightKg.isInfinite() ||
+                s.weightKg < 0.0 || s.weightKg > dev.oleghikaro.kilovex.domain.TrainingMath.MAX_GLOBAL_WEIGHT_KG
+            val badReps = s.reps < 0 || s.reps > dev.oleghikaro.kilovex.domain.TrainingMath.MAX_REPS_PER_SET
+            if (badWeight || badReps) {
+                val cleanWeight = if (badWeight) 0.0 else s.weightKg
+                val cleanReps = s.reps.coerceIn(0, dev.oleghikaro.kilovex.domain.TrainingMath.MAX_REPS_PER_SET)
+                wDao.updateSet(s.copy(weightKg = cleanWeight, reps = cleanReps, isPR = false))
+                touchedSessionIds.add(s.sessionId)
+            }
+        }
+        val sessions = wDao.getAllCompletedSessions()
+        for (sess in sessions) {
+            val sessSets = wDao.getSetsForSession(sess.id)
+            val recomputed = dev.oleghikaro.kilovex.domain.TrainingMath.computeSessionVolume(sessSets)
+            if (sess.id in touchedSessionIds || kotlin.math.abs(sess.totalVolumeKg - recomputed) > 0.01) {
+                wDao.updateSession(sess.copy(totalVolumeKg = recomputed))
+            }
         }
     }
 }

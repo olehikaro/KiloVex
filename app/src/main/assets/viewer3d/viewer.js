@@ -20,6 +20,8 @@ const GROUP_IDS = [
   'quads',       // 14
   'hamstrings',  // 15
   'calves',      // 16
+  'adductors',   // 17
+  'neck',        // 18
 ];
 const GROUP_TO_INDEX = Object.fromEntries(GROUP_IDS.map((g, i) => [g, i]));
 
@@ -29,8 +31,10 @@ let shaderMat = null;
 let pendingHeatmap = null;
 let pendingSelection = null;
 let pendingIsolate = null;
-let currentView = 'front';
+let pendingScope = null;
 let selectedGroupIdx = -1;
+let selectedPairId = -1;
+let selectScope = 0; // 0 = exact paired L+R muscle, 1 = whole group L+R
 let isolateActive = false;
 
 const targetPos = new THREE.Vector3(0.0, 0.85, 0.0);
@@ -116,8 +120,8 @@ function buildPartLookupTexture(partsMap) {
     const id = parseInt(k, 10);
     if (id >= 0 && id < 256) {
       data[id * 4] = info.groupIndex || 0;
-      data[id * 4 + 1] = info.side === 'R' ? 255 : 0;
-      data[id * 4 + 2] = 255;
+      data[id * 4 + 1] = info.pairId || 0;
+      data[id * 4 + 2] = info.side === 'R' ? 255 : 0;
       data[id * 4 + 3] = 255;
     }
   }
@@ -159,8 +163,10 @@ const FRAG_SHADER = /* glsl */ `
 precision highp float;
 
 uniform sampler2D uPartLut;
-uniform float uGroupIntensity[17];
+uniform float uGroupIntensity[19];
 uniform float uSelectedGroupIdx;
+uniform float uSelectedPairId;
+uniform float uSelectScope;
 uniform float uIsolate;
 uniform float uTime;
 
@@ -172,7 +178,7 @@ varying float vTendon;
 
 float getGroupIntensity(int gIdx) {
   float v = 0.0;
-  for (int i = 0; i < 17; i++) {
+  for (int i = 0; i < 19; i++) {
     if (i == gIdx) v = uGroupIntensity[i];
   }
   return v;
@@ -190,14 +196,20 @@ void main() {
 
   float pid = floor(vPartId + 0.5);
   float lutU = (clamp(pid, 0.0, 255.0) + 0.5) / 256.0;
-  int groupIdx = int(floor(texture2D(uPartLut, vec2(lutU, 0.5)).r * 255.0 + 0.5));
+  vec4 lut = texture2D(uPartLut, vec2(lutU, 0.5));
+  int groupIdx = int(floor(lut.r * 255.0 + 0.5));
+  int pairId = int(floor(lut.g * 255.0 + 0.5));
 
   bool isMannequin = (pid < 0.5);
   float intensity = isMannequin ? 0.0 : getGroupIntensity(groupIdx);
 
-  // Paired symmetrical selection: BOTH left & right sides of the entire group light up!
-  bool hasSelection = (uSelectedGroupIdx > 0.5);
-  bool isSelected = !isMannequin && hasSelection && (groupIdx == int(floor(uSelectedGroupIdx + 0.5)));
+  // Paired symmetrical selection: BOTH L+R sides light up!
+  // Scope 0 = exact individual paired muscle (pairId), Scope 1 = full muscle group (groupIdx).
+  bool hasSelection = (uSelectedGroupIdx > 0.5) || (uSelectedPairId > 0.5);
+  bool inSelectedGroup = !isMannequin && (uSelectedGroupIdx > 0.5) && (groupIdx == int(floor(uSelectedGroupIdx + 0.5)));
+  bool isExactPair = !isMannequin && (uSelectedPairId > 0.5) && (pairId == int(floor(uSelectedPairId + 0.5)));
+  bool isSelected = (uSelectScope > 0.5) ? inSelectedGroup : (isExactPair || (uSelectedPairId < 0.5 && inSelectedGroup));
+  bool isSiblingHint = !isSelected && inSelectedGroup && (uSelectScope < 0.5) && (uIsolate < 0.5);
 
   // Real tangent fiber direction projected onto surface
   vec3 Fproj = vWorldFiber - N * dot(vWorldFiber, N);
@@ -254,9 +266,12 @@ void main() {
       vec3 selMuscle = colCyan * mix(0.82, 1.18, microGrain * 0.5 + 0.25);
       baseColor = mix(selMuscle, vec3(0.70, 0.94, 1.0), tendonMask * 0.45);
       emissiveBoost = 0.38 * pulse;
+    } else if (isSiblingHint) {
+      baseColor = mix(baseColor, colCyan, 0.18);
+      emissiveBoost = max(emissiveBoost, 0.06);
     } else if (hasSelection && uIsolate > 0.5) {
       // Calm smoked slate-obsidian fade (zero muddy brown!)
-      baseColor = mix(baseColor, vec3(0.095, 0.115, 0.165), 0.78);
+      baseColor = mix(baseColor, vec3(0.095, 0.115, 0.165), 0.80);
       emissiveBoost *= 0.04;
     }
   }
@@ -300,29 +315,34 @@ void main() {
 `;
 
 function setCameraPreset(preset, instant = false) {
-  currentView = preset;
   let theta = 0.16;
   let phi = 1.43;
   let radius = 3.38;
+  let tx = 0.0;
   let ty = 0.85;
+  let tz = 0.0;
 
   if (preset === 'back') {
-    theta = Math.PI - 0.16;
+    theta = Math.PI - 0.14;
     phi = 1.42;
+  } else if (preset === 'front') {
+    theta = 0.14;
+    phi = 1.43;
   } else if (preset === 'reset') {
     theta = 0.16;
     phi = 1.43;
     radius = 3.38;
+    clearSelectionInternal(true);
   }
 
   if (instant) {
-    controls.target.set(0, ty, 0);
+    controls.target.set(tx, ty, tz);
     const sph = new THREE.Spherical(radius, phi, theta);
     camera.position.setFromSpherical(sph).add(controls.target);
     controls.update();
     camGoal = null;
   } else {
-    camGoal = { theta, phi, radius, targetY: ty };
+    camGoal = { theta, phi, radius, targetX: tx, targetY: ty, targetZ: tz };
   }
 }
 
@@ -332,7 +352,9 @@ function focusHeight(worldY) {
     theta: curSph.theta,
     phi: curSph.phi,
     radius: Math.max(1.9, Math.min(curSph.radius, 2.75)),
+    targetX: 0.0,
     targetY: Math.max(0.35, Math.min(worldY, 1.42)),
+    targetZ: 0.0,
   };
 }
 
@@ -394,8 +416,9 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // Paired symmetrical selection: highlight BOTH left & right sides of the entire muscle group!
+  // Paired symmetrical selection: highlight exact L+R muscle pair (pairId) by default
   selectedGroupIdx = info.groupIndex || 0;
+  selectedPairId = info.pairId || -1;
   updateSelectionUniforms();
 
   if (isolateActive) {
@@ -403,18 +426,21 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   }
 
   if (window.AndroidBridge && window.AndroidBridge.onMuscleTapped) {
-    window.AndroidBridge.onMuscleTapped(pid, info.groupId, info.nameRu, info.latin || '');
+    window.AndroidBridge.onMuscleTapped(pid, info.groupId, info.nameRu, info.funcRu || '');
   }
 });
 
 function updateSelectionUniforms() {
   if (!shaderMat) return;
   shaderMat.uniforms.uSelectedGroupIdx.value = selectedGroupIdx;
+  shaderMat.uniforms.uSelectedPairId.value = selectedPairId;
+  shaderMat.uniforms.uSelectScope.value = selectScope;
   shaderMat.uniforms.uIsolate.value = isolateActive ? 1.0 : 0.0;
 }
 
 function clearSelectionInternal(notify) {
   selectedGroupIdx = -1;
+  selectedPairId = -1;
   isolateActive = false;
   updateSelectionUniforms();
   if (notify && window.AndroidBridge && window.AndroidBridge.onMuscleCleared) {
@@ -443,9 +469,15 @@ window.Kilo3D = {
     if (!shaderMat) { pendingSelection = groupId; return; }
     if (!groupId) { clearSelectionInternal(false); return; }
     selectedGroupIdx = GROUP_TO_INDEX[groupId] ?? -1;
+    selectedPairId = -1;
     updateSelectionUniforms();
   },
   clearSelection() { clearSelectionInternal(false); },
+  setSelectScope(wholeGroup) {
+    selectScope = wholeGroup ? 1 : 0;
+    if (!shaderMat) { pendingScope = selectScope; return; }
+    updateSelectionUniforms();
+  },
   setIsolate(flag) {
     isolateActive = !!flag;
     if (!shaderMat) { pendingIsolate = isolateActive; return; }
@@ -453,7 +485,11 @@ window.Kilo3D = {
   },
   setView(preset) {
     if (preset === 'flip') {
-      setCameraPreset(currentView === 'front' ? 'back' : 'front');
+      // Compute true current camera azimuth from live camera vector (works after manual dragging!)
+      const rel = camera.position.clone().sub(controls.target);
+      const liveTheta = Math.atan2(rel.x, rel.z);
+      const targetPreset = Math.abs(liveTheta) < (Math.PI * 0.5) ? 'back' : 'front';
+      setCameraPreset(targetPreset);
     } else {
       setCameraPreset(preset || 'front');
     }
@@ -476,8 +512,10 @@ async function init() {
       extensions: { derivatives: true },
       uniforms: {
         uPartLut: { value: lutTex },
-        uGroupIntensity: { value: new Array(17).fill(0) },
+        uGroupIntensity: { value: new Array(19).fill(0) },
         uSelectedGroupIdx: { value: -1 },
+        uSelectedPairId: { value: -1 },
+        uSelectScope: { value: 0 },
         uIsolate: { value: 0 },
         uTime: { value: 0 },
       },
@@ -512,6 +550,7 @@ async function init() {
 
     if (pendingHeatmap) { applyHeatmap(pendingHeatmap); pendingHeatmap = null; }
     if (pendingSelection !== null) { window.Kilo3D.selectGroup(pendingSelection); pendingSelection = null; }
+    if (pendingScope !== null) { selectScope = pendingScope; updateSelectionUniforms(); pendingScope = null; }
     if (pendingIsolate !== null) { isolateActive = pendingIsolate; updateSelectionUniforms(); pendingIsolate = null; }
 
     setCameraPreset('front', true);
@@ -547,11 +586,16 @@ function animate() {
     curSph.theta += dTheta * k;
     curSph.phi += (camGoal.phi - curSph.phi) * k;
     curSph.radius += (camGoal.radius - curSph.radius) * k;
+    controls.target.x += ((camGoal.targetX ?? 0) - controls.target.x) * k;
     controls.target.y += (camGoal.targetY - controls.target.y) * k;
+    controls.target.z += ((camGoal.targetZ ?? 0) - controls.target.z) * k;
     camera.position.setFromSpherical(curSph).add(controls.target);
 
     if (Math.abs(dTheta) < 0.008 && Math.abs(camGoal.phi - curSph.phi) < 0.008 &&
-        Math.abs(camGoal.radius - curSph.radius) < 0.01 && Math.abs(camGoal.targetY - controls.target.y) < 0.01) {
+        Math.abs(camGoal.radius - curSph.radius) < 0.01 &&
+        Math.abs((camGoal.targetX ?? 0) - controls.target.x) < 0.01 &&
+        Math.abs(camGoal.targetY - controls.target.y) < 0.01 &&
+        Math.abs((camGoal.targetZ ?? 0) - controls.target.z) < 0.01) {
       camGoal = null;
     }
   }

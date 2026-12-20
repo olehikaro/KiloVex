@@ -36,12 +36,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -80,7 +82,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -100,6 +101,7 @@ import dev.oleghikaro.kilovex.service.RestTimerBus
 import dev.oleghikaro.kilovex.ui.components.Body3DView
 import dev.oleghikaro.kilovex.ui.components.ChartPoint
 import dev.oleghikaro.kilovex.ui.components.ExerciseDetailSheet
+import dev.oleghikaro.kilovex.ui.components.ExerciseThumb
 import dev.oleghikaro.kilovex.ui.components.MuscleExercisesSheetContent
 import dev.oleghikaro.kilovex.ui.components.TappedMuscle3D
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
@@ -121,7 +123,9 @@ private val CYAN_ACCENT = Color(0xFF00E5FF)
 @Composable
 fun WorkoutScreen(
     graph: AppGraph,
-    onExploreMuscleExercises: (String) -> Unit = {}
+    onExploreMuscleExercises: (String) -> Unit = {},
+    onAskAi: (String) -> Unit = {},
+    onToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -135,15 +139,31 @@ fun WorkoutScreen(
     val muscleLinks by graph.db.exerciseDao().observeAllMuscleLinks().collectAsState(initial = emptyList())
     val timerState by RestTimerBus.state.collectAsState()
     val defaultRestSec by graph.prefs.defaultRestSec.collectAsState()
+    val useLbs by graph.prefs.useLbs.collectAsState()
 
     val exById = remember(exercises) { exercises.associateBy { it.id } }
 
     var showExercisePicker by remember { mutableStateOf(false) }
+    var editingTemplate by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
     var showCreateTemplate by remember { mutableStateOf(false) }
-    var finishSummary by remember { mutableStateOf<FinishSummary?>(null) }
+    var finishResults by remember { mutableStateOf<WorkoutResultsData?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var editingSetPair by remember { mutableStateOf<Pair<ExerciseEntity, WorkoutSetEntity>?>(null) }
+    var activeDetailExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
 
     val session = activeSession
+    if (finishResults != null) {
+        WorkoutResultsScreen(
+            data = finishResults!!,
+            onDone = { finishResults = null },
+            onAskAi = { prompt ->
+                finishResults = null
+                onAskAi(prompt)
+            }
+        )
+        return
+    }
+
     if (session == null) {
         IdleWorkoutView(
             templates = templates,
@@ -177,15 +197,18 @@ fun WorkoutScreen(
                     val sets = mutableListOf<WorkoutSetEntity>()
                     for (item in items) {
                         val prev = graph.db.workoutDao().getPreviousCompletedSets(item.exerciseId)
+                        val fallback = if (prev.isEmpty()) graph.db.workoutDao().getLastNonZeroSetForExercise(item.exerciseId) else null
+                        val ex = exById[item.exerciseId]
+                        val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
                         for (n in 1..item.targetSets) {
-                            val hint = prev.getOrNull(n - 1) ?: prev.lastOrNull()
+                            val hint = prev.getOrNull(n - 1) ?: prev.lastOrNull() ?: fallback
                             sets.add(
                                 WorkoutSetEntity(
                                     sessionId = sId,
                                     exerciseId = item.exerciseId,
                                     setNumber = n,
-                                    weightKg = hint?.weightKg ?: 0.0,
-                                    reps = hint?.reps ?: item.targetRepsMin,
+                                    weightKg = TrainingMath.sanitizeWeight(hint?.weightKg ?: 0.0, maxKg),
+                                    reps = TrainingMath.sanitizeReps(hint?.reps ?: item.targetRepsMin),
                                     setType = "N",
                                     supersetGroup = item.supersetGroup,
                                     isCompleted = false,
@@ -197,13 +220,21 @@ fun WorkoutScreen(
                     if (sets.isNotEmpty()) graph.db.workoutDao().insertSets(sets)
                 }
             },
+            onEditTemplate = { tpl ->
+                editingTemplate = tpl
+                showCreateTemplate = true
+            },
             onDeleteTemplate = { tpl ->
                 scope.launch { graph.db.templateDao().deleteTemplate(tpl) }
             },
-            onNewTemplate = { showCreateTemplate = true },
+            onNewTemplate = {
+                editingTemplate = null
+                showCreateTemplate = true
+            },
             onSaveExerciseNote = { exId, note ->
                 scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
-            }
+            },
+            onAskAi = onAskAi
         )
     } else {
         val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
@@ -263,22 +294,27 @@ fun WorkoutScreen(
                             Button(
                                 onClick = {
                                     scope.launch {
-                                        val completed = sets.filter { it.isCompleted }
+                                        val completed = sets.filter { it.isCompleted && (it.setType == "W" || it.reps > 0) }
+                                        if (completed.isEmpty()) {
+                                            onToast("Отметь хотя бы один выполненный подход")
+                                            return@launch
+                                        }
                                         val vol = TrainingMath.computeSessionVolume(completed)
                                         val dur = ((System.currentTimeMillis() - session.startedAt) / 1000L).coerceAtLeast(1L)
-                                        val load = TrainingMath.computeMuscleLoad(completed, muscleLinks)
-                                        val intensities = load.mapValues { TrainingMath.intensityForWorkoutSets(it.value) }
-                                        val prCount = completed.count { it.isPR }
-                                        graph.db.workoutDao().updateSession(
-                                            session.copy(
-                                                finishedAt = System.currentTimeMillis(),
-                                                durationSeconds = dur,
-                                                totalVolumeKg = vol,
-                                                isActive = false
-                                            )
+                                        val finishedSession = session.copy(
+                                            finishedAt = System.currentTimeMillis(),
+                                            durationSeconds = dur,
+                                            totalVolumeKg = vol,
+                                            isActive = false
                                         )
+                                        graph.db.workoutDao().updateSession(finishedSession)
                                         RestTimerBus.skip(context)
-                                        finishSummary = FinishSummary(session.title, dur, vol, completed.size, prCount, intensities)
+                                        finishResults = WorkoutResultsData.fromSession(
+                                            session = finishedSession,
+                                            sets = completed,
+                                            exercisesById = exById,
+                                            muscleLinks = muscleLinks
+                                        )
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
@@ -306,6 +342,16 @@ fun WorkoutScreen(
                             sets = exSets,
                             prevSets = prevSets,
                             supersetGroup = ssGroup,
+                            useLbs = useLbs,
+                            onOpenDetail = {
+                                if (ex != null) activeDetailExercise = ex
+                            },
+                            onDeleteExercise = {
+                                scope.launch { exSets.forEach { graph.db.workoutDao().deleteSet(it) } }
+                            },
+                            onOpenSetEditor = { ws ->
+                                if (ex != null) editingSetPair = ex to ws
+                            },
                             onSaveNote = { note ->
                                 scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
                             },
@@ -321,11 +367,20 @@ fun WorkoutScreen(
                                 }
                             },
                             onUpdateSet = { updated ->
-                                scope.launch { graph.db.workoutDao().updateSet(updated) }
+                                val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
+                                val safe = updated.copy(
+                                    weightKg = TrainingMath.sanitizeWeight(updated.weightKg, maxKg),
+                                    reps = TrainingMath.sanitizeReps(updated.reps)
+                                )
+                                scope.launch { graph.db.workoutDao().updateSet(safe) }
                             },
                             onToggleComplete = { ws ->
                                 scope.launch {
                                     val newDone = !ws.isCompleted
+                                    if (newDone && ws.setType != "W" && ws.reps <= 0) {
+                                        onToast("Укажи количество повторений (> 0)")
+                                        return@launch
+                                    }
                                     var isPr = false
                                     if (newDone && ws.setType != "W" && ws.weightKg > 0 && ws.reps > 0) {
                                         val history = graph.db.workoutDao().getHistoricalWorkingSets(ws.exerciseId, session.id)
@@ -343,13 +398,17 @@ fun WorkoutScreen(
                             onAddSet = {
                                 scope.launch {
                                     val last = exSets.lastOrNull()
+                                    val fallback = if (last == null || (last.weightKg == 0.0 && last.reps == 0)) {
+                                        graph.db.workoutDao().getLastNonZeroSetForExercise(exId)
+                                    } else null
+                                    val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
                                     graph.db.workoutDao().insertSet(
                                         WorkoutSetEntity(
                                             sessionId = session.id,
                                             exerciseId = exId,
                                             setNumber = exSets.size + 1,
-                                            weightKg = last?.weightKg ?: 0.0,
-                                            reps = last?.reps ?: 10,
+                                            weightKg = TrainingMath.sanitizeWeight(last?.weightKg?.takeIf { it > 0 } ?: fallback?.weightKg ?: 0.0, maxKg),
+                                            reps = TrainingMath.sanitizeReps(last?.reps?.takeIf { it > 0 } ?: fallback?.reps ?: 10),
                                             setType = "N",
                                             supersetGroup = ssGroup,
                                             restSeconds = last?.restSeconds ?: defaultRestSec
@@ -432,15 +491,18 @@ fun WorkoutScreen(
                     showExercisePicker = false
                     scope.launch {
                         val prev = graph.db.workoutDao().getPreviousCompletedSets(ex.id)
-                        val hint = prev.firstOrNull()
+                        val fallback = if (prev.isEmpty()) graph.db.workoutDao().getLastNonZeroSetForExercise(ex.id) else null
+                        val hint = prev.firstOrNull() ?: fallback
+                        val maxKg = TrainingMath.maxRealisticWeightKg(ex.name, ex.equipment)
                         graph.db.workoutDao().insertSets(
                             (1..3).map { n ->
+                                val src = prev.getOrNull(n - 1) ?: hint
                                 WorkoutSetEntity(
                                     sessionId = session.id,
                                     exerciseId = ex.id,
                                     setNumber = n,
-                                    weightKg = prev.getOrNull(n - 1)?.weightKg ?: hint?.weightKg ?: 0.0,
-                                    reps = prev.getOrNull(n - 1)?.reps ?: hint?.reps ?: 10,
+                                    weightKg = TrainingMath.sanitizeWeight(src?.weightKg ?: 0.0, maxKg),
+                                    reps = TrainingMath.sanitizeReps(src?.reps ?: 10),
                                     restSeconds = defaultRestSec
                                 )
                             }
@@ -451,17 +513,90 @@ fun WorkoutScreen(
         }
     }
 
+    editingSetPair?.let { (ex, ws) ->
+        ModalBottomSheet(
+            onDismissRequest = { editingSetPair = null },
+            containerColor = KiloColors.Surface
+        ) {
+            SetEditorSheetContent(
+                exercise = ex,
+                set = ws,
+                useLbs = useLbs,
+                onToggleUnit = { graph.prefs.setUseLbs(it) },
+                onSave = { wKg, reps, type, rir ->
+                    editingSetPair = null
+                    scope.launch {
+                        graph.db.workoutDao().updateSet(
+                            ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir)
+                        )
+                    }
+                },
+                onDelete = {
+                    editingSetPair = null
+                    scope.launch { graph.db.workoutDao().deleteSet(ws) }
+                }
+            )
+        }
+    }
+
+    activeDetailExercise?.let { ex ->
+        val exLinks = muscleLinks.filter { it.exerciseId == ex.id }
+        val sessionStarts = completedSessions.associate { it.id to it.startedAt }
+        val fmt = DateTimeFormatter.ofPattern("dd.MM").withZone(ZoneId.systemDefault())
+        val progressPts = allSetsGlobal
+            .filter { it.exerciseId == ex.id && it.isCompleted && it.setType != "W" && it.sessionId in sessionStarts }
+            .groupBy { it.sessionId }
+            .mapNotNull { (sId, setsList) ->
+                val ts = sessionStarts[sId] ?: return@mapNotNull null
+                ts to setsList.maxOf { TrainingMath.epley1RM(it.weightKg, it.reps) }
+            }
+            .sortedBy { it.first }
+            .map { ChartPoint(fmt.format(Instant.ofEpochMilli(it.first)), it.second) }
+
+        ModalBottomSheet(
+            onDismissRequest = { activeDetailExercise = null },
+            containerColor = KiloColors.Surface
+        ) {
+            ExerciseDetailSheet(
+                exercise = ex,
+                muscleLinks = exLinks,
+                progressPoints = progressPts,
+                onSaveNote = { note ->
+                    scope.launch { graph.db.exerciseDao().updatePersonalNote(ex.id, note) }
+                    activeDetailExercise = ex.copy(personalNote = note)
+                },
+                onAskAiBiomechanics = { target ->
+                    activeDetailExercise = null
+                    onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
+                }
+            )
+        }
+    }
+
     if (showCreateTemplate) {
+        val tplToEdit = editingTemplate
+        val initialPicked = remember(tplToEdit?.id, allTemplateItems) {
+            if (tplToEdit == null) emptyList()
+            else allTemplateItems.filter { it.templateId == tplToEdit.id }.sortedBy { it.sortOrder }.map { it.exerciseId }
+        }
         CreateTemplateDialog(
             exercises = exercises,
-            defaultRestSec = defaultRestSec,
-            onDismiss = { showCreateTemplate = false },
+            initialName = tplToEdit?.name.orEmpty(),
+            initialDesc = tplToEdit?.description.orEmpty(),
+            initialPickedIds = initialPicked,
+            isEditing = tplToEdit != null,
+            onDismiss = {
+                showCreateTemplate = false
+                editingTemplate = null
+            },
             onSave = { name, desc, pickedIds ->
                 showCreateTemplate = false
+                val target = editingTemplate
+                editingTemplate = null
                 scope.launch {
                     val items = pickedIds.mapIndexed { idx, exId ->
                         TemplateExerciseEntity(
-                            templateId = 0,
+                            templateId = target?.id ?: 0L,
                             exerciseId = exId,
                             sortOrder = idx,
                             targetSets = 3,
@@ -471,7 +606,7 @@ fun WorkoutScreen(
                         )
                     }
                     graph.db.templateDao().saveTemplateWithExercises(
-                        WorkoutTemplateEntity(name = name, description = desc),
+                        WorkoutTemplateEntity(id = target?.id ?: 0L, name = name, description = desc),
                         items
                     )
                 }
@@ -499,58 +634,7 @@ fun WorkoutScreen(
             }
         )
     }
-
-    finishSummary?.let { summary ->
-        AlertDialog(
-            onDismissRequest = { finishSummary = null },
-            containerColor = KiloColors.Card,
-            title = { Text("Тренировка завершена!") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(summary.title, fontWeight = FontWeight.SemiBold, color = KiloColors.TextPrimary)
-                    Text(
-                        "Время: ${TrainingMath.formatDuration(summary.durationSec)} · Тоннаж: ${TrainingMath.formatWeight(summary.volumeKg)} кг\nПодходов: ${summary.setsCount} · Рекордов (PR): ${summary.prCount}",
-                        color = KiloColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    if (summary.muscleIntensities.isNotEmpty()) {
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            summary.muscleIntensities.entries.take(8).forEach { (id, level) ->
-                                val c = when (level) {
-                                    MuscleIntensity.HIGH -> KiloColors.Crimson
-                                    MuscleIntensity.MEDIUM -> KiloColors.Ember
-                                    MuscleIntensity.LOW -> KiloColors.Amber
-                                    MuscleIntensity.NONE -> KiloColors.TextMuted
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(c.copy(alpha = 0.16f))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(SeedData.muscleNameMap[id] ?: id, fontSize = 11.sp, color = c, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = { finishSummary = null }) { Text("Отлично") }
-            }
-        )
-    }
 }
-
-private data class FinishSummary(
-    val title: String,
-    val durationSec: Long,
-    val volumeKg: Double,
-    val setsCount: Int,
-    val prCount: Int,
-    val muscleIntensities: Map<String, MuscleIntensity>
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -563,9 +647,11 @@ private fun IdleWorkoutView(
     muscleLinks: List<ExerciseMuscleCrossRef>,
     onQuickStart: () -> Unit,
     onStartTemplate: (WorkoutTemplateEntity) -> Unit,
+    onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onDeleteTemplate: (WorkoutTemplateEntity) -> Unit,
     onNewTemplate: () -> Unit,
-    onSaveExerciseNote: (Long, String) -> Unit
+    onSaveExerciseNote: (Long, String) -> Unit,
+    onAskAi: (String) -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val today = remember { LocalDate.now(zone) }
@@ -582,6 +668,7 @@ private fun IdleWorkoutView(
     var heatmapMode by remember { mutableStateOf("WEEK") } // WEEK | LAST
     var tappedMuscle by remember { mutableStateOf<TappedMuscle3D?>(null) }
     var isolateMode by remember { mutableStateOf(false) }
+    var selectWholeGroup by remember { mutableStateOf(false) }
     var cameraCommand by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var camNonce by remember { mutableIntStateOf(0) }
     var showMuscleExercisesSheet by remember { mutableStateOf(false) }
@@ -626,6 +713,7 @@ private fun IdleWorkoutView(
                 intensities = intensities,
                 selectedGroupId = tappedMuscle?.groupId,
                 isolateMode = isolateMode,
+                selectWholeGroup = selectWholeGroup,
                 cameraCommand = cameraCommand,
                 onMuscleTapped = { m -> tappedMuscle = m },
                 onMuscleCleared = {
@@ -828,13 +916,12 @@ private fun IdleWorkoutView(
                                         color = Color.White,
                                         maxLines = 1
                                     )
-                                    if (m.latin.isNotBlank()) {
+                                    if (m.funcRu.isNotBlank()) {
                                         Text(
-                                            m.latin,
+                                            m.funcRu,
                                             fontSize = 11.sp,
-                                            fontStyle = FontStyle.Italic,
-                                            color = CYAN_ACCENT.copy(alpha = 0.85f),
-                                            maxLines = 1
+                                            color = CYAN_ACCENT.copy(alpha = 0.88f),
+                                            maxLines = 2
                                         )
                                     }
                                 }
@@ -858,6 +945,32 @@ private fun IdleWorkoutView(
                                     fontSize = 12.sp,
                                     color = KiloColors.TextSecondary
                                 )
+                                // Compact "Эта мышца | Вся группа" toggle chip
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(KiloColors.CardElevated)
+                                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(8.dp))
+                                        .padding(2.dp)
+                                ) {
+                                    listOf(false to "Эта мышца", true to "Вся группа").forEach { (whole, lbl) ->
+                                        val act = selectWholeGroup == whole
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (act) CYAN_ACCENT.copy(alpha = 0.22f) else Color.Transparent)
+                                                .clickable { selectWholeGroup = whole }
+                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                lbl,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (act) CYAN_ACCENT else KiloColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Box(
@@ -1035,6 +1148,11 @@ private fun IdleWorkoutView(
                                                         onClick = { menuOpen = false; onStartTemplate(tpl) }
                                                     )
                                                     DropdownMenuItem(
+                                                        text = { Text("Редактировать", color = KiloColors.TextPrimary) },
+                                                        leadingIcon = { Icon(Icons.Default.Edit, null, tint = KiloColors.TextSecondary, modifier = Modifier.size(16.dp)) },
+                                                        onClick = { menuOpen = false; onEditTemplate(tpl) }
+                                                    )
+                                                    DropdownMenuItem(
                                                         text = { Text("Удалить", color = KiloColors.Crimson) },
                                                         onClick = { menuOpen = false; onDeleteTemplate(tpl) }
                                                     )
@@ -1065,7 +1183,7 @@ private fun IdleWorkoutView(
                 ) {
                     TelemetryTile("СТРИК", "$streakDays дн", KiloColors.Crimson, Modifier.weight(1f))
                     TelemetryTile("ТОННАЖ 7Д", "${TrainingMath.formatWeight(weeklyVolume / 1000.0)} т", KiloColors.Sky, Modifier.weight(1f))
-                    TelemetryTile("МЫШЦЫ", "$loadedCount/16", KiloColors.Mint, Modifier.weight(1f))
+                    TelemetryTile("МЫШЦЫ", "$loadedCount/18", KiloColors.Mint, Modifier.weight(1f))
                 }
             }
         }
@@ -1088,7 +1206,7 @@ private fun IdleWorkoutView(
         ) {
             MuscleExercisesSheetContent(
                 muscleNameRu = tm.nameRu,
-                latin = tm.latin,
+                funcRu = tm.funcRu,
                 effectiveSets = muscleLoad[tm.groupId] ?: 0f,
                 exercisesWithRole = listForMuscle,
                 onPickExercise = { ex ->
@@ -1125,6 +1243,10 @@ private fun IdleWorkoutView(
                 onSaveNote = { note ->
                     onSaveExerciseNote(ex.id, note)
                     detailExercise = ex.copy(personalNote = note)
+                },
+                onAskAiBiomechanics = { target ->
+                    detailExercise = null
+                    onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
                 }
             )
         }
@@ -1180,6 +1302,10 @@ private fun ActiveExerciseCard(
     sets: List<WorkoutSetEntity>,
     prevSets: List<WorkoutSetEntity>,
     supersetGroup: Int?,
+    useLbs: Boolean,
+    onOpenDetail: () -> Unit,
+    onDeleteExercise: () -> Unit,
+    onOpenSetEditor: (WorkoutSetEntity) -> Unit,
     onSaveNote: (String) -> Unit,
     onToggleSuperset: () -> Unit,
     onUpdateSet: (WorkoutSetEntity) -> Unit,
@@ -1188,8 +1314,10 @@ private fun ActiveExerciseCard(
     onAddSet: () -> Unit
 ) {
     var editingNote by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     var noteDraft by remember(exercise?.personalNote) { mutableStateOf(exercise?.personalNote.orEmpty()) }
     val stripeColor = supersetGroup?.let { SUPERSET_COLORS[(it - 1) % SUPERSET_COLORS.size] }
+    val unitHeader = if (useLbs) "LB" else "КГ"
 
     Surface(
         color = KiloColors.Card,
@@ -1200,29 +1328,62 @@ private fun ActiveExerciseCard(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (supersetGroup != null) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(stripeColor ?: KiloColors.Sky)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("СС$supersetGroup", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenDetail() }
+                        .padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ExerciseThumb(exercise?.imageUrlsCsv.orEmpty(), exercise?.name.orEmpty(), size = 40.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (supersetGroup != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(stripeColor ?: KiloColors.Sky)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("СС$supersetGroup", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                }
                             }
+                            Text(exercise?.name ?: "Упражнение", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = KiloColors.TextPrimary, maxLines = 1)
                         }
-                        Text(exercise?.name ?: "Упражнение", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = KiloColors.TextPrimary)
-                    }
-                    if (!exercise?.personalNote.isNullOrBlank() && !editingNote) {
-                        Text(exercise.personalNote, fontSize = 12.sp, color = KiloColors.Amber, modifier = Modifier.padding(top = 2.dp))
+                        if (!exercise?.personalNote.isNullOrBlank() && !editingNote) {
+                            Text(exercise.personalNote, fontSize = 11.sp, color = KiloColors.Amber, maxLines = 1)
+                        } else if (!exercise?.resistanceProfile.isNullOrBlank()) {
+                            Text(exercise.resistanceProfile, fontSize = 10.sp, color = KiloColors.TextMuted)
+                        }
                     }
                 }
-                IconButton(onClick = onToggleSuperset, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onToggleSuperset, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Default.Link, "Суперсет", tint = stripeColor ?: KiloColors.TextMuted, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = { editingNote = !editingNote }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.EditNote, "Заметка", tint = if (editingNote) KiloColors.Amber else KiloColors.TextMuted, modifier = Modifier.size(20.dp))
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.MoreVert, "Меню", tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = KiloColors.CardElevated
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Техника и биомеханика", color = KiloColors.TextPrimary) },
+                            onClick = { menuOpen = false; onOpenDetail() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Заметка", color = KiloColors.TextPrimary) },
+                            onClick = { menuOpen = false; editingNote = !editingNote }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Удалить упражнение", color = KiloColors.Crimson) },
+                            onClick = { menuOpen = false; onDeleteExercise() }
+                        )
+                    }
                 }
             }
 
@@ -1247,7 +1408,7 @@ private fun ActiveExerciseCard(
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("СЕТ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
                 Text("ПРОШЛЫЙ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(66.dp), textAlign = TextAlign.Center)
-                Text("КГ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Text(unitHeader, fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 Text("ПОВТ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 Text("RIR", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(38.dp), textAlign = TextAlign.Center)
                 Spacer(Modifier.width(38.dp))
@@ -1255,13 +1416,21 @@ private fun ActiveExerciseCard(
 
             sets.forEachIndexed { idx, ws ->
                 val prev = prevSets.getOrNull(idx)
+                val prevShown = prev?.let {
+                    val pw = if (useLbs) TrainingMath.kgToLb(it.weightKg) else it.weightKg
+                    "${TrainingMath.formatWeight(pw)}×${it.reps}"
+                } ?: "—"
                 SetRow(
                     set = ws,
                     index = idx + 1,
-                    prevText = prev?.let { "${TrainingMath.formatWeight(it.weightKg)}×${it.reps}" } ?: "—",
+                    prevText = prevShown,
+                    useLbs = useLbs,
+                    onCopyPrevious = if (prev != null) {
+                        { onUpdateSet(ws.copy(weightKg = prev.weightKg, reps = prev.reps)) }
+                    } else null,
+                    onOpenEditor = { onOpenSetEditor(ws) },
                     onUpdate = onUpdateSet,
-                    onToggleComplete = { onToggleComplete(ws) },
-                    onDelete = { onDeleteSet(ws) }
+                    onToggleComplete = { onToggleComplete(ws) }
                 )
             }
 
@@ -1279,13 +1448,13 @@ private fun SetRow(
     set: WorkoutSetEntity,
     index: Int,
     prevText: String,
+    useLbs: Boolean,
+    onCopyPrevious: (() -> Unit)?,
+    onOpenEditor: () -> Unit,
     onUpdate: (WorkoutSetEntity) -> Unit,
-    onToggleComplete: () -> Unit,
-    onDelete: () -> Unit
+    onToggleComplete: () -> Unit
 ) {
-    var weightText by remember(set.id) { mutableStateOf(if (set.weightKg == 0.0) "" else TrainingMath.formatWeight(set.weightKg)) }
-    var repsText by remember(set.id) { mutableStateOf(if (set.reps == 0) "" else set.reps.toString()) }
-
+    val shownWeight = if (useLbs) TrainingMath.kgToLb(set.weightKg) else set.weightKg
     val rowBg = if (set.isCompleted) KiloColors.Mint.copy(alpha = 0.12f) else KiloColors.CardElevated
     val typeColor = when (set.setType) {
         "W" -> KiloColors.Amber
@@ -1299,7 +1468,8 @@ private fun SetRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(rowBg)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .clickable { onOpenEditor() }
+            .padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -1323,35 +1493,53 @@ private fun SetRow(
             )
         }
 
-        Text(
-            text = prevText,
-            fontSize = 11.sp,
-            color = KiloColors.TextMuted,
-            modifier = Modifier.width(64.dp),
-            textAlign = TextAlign.Center
-        )
+        Box(
+            modifier = Modifier
+                .width(64.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .then(if (onCopyPrevious != null) Modifier.clickable { onCopyPrevious() } else Modifier)
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = prevText,
+                fontSize = 11.sp,
+                color = if (onCopyPrevious != null) Color(0xFF56D8F8) else KiloColors.TextMuted,
+                textAlign = TextAlign.Center
+            )
+        }
 
-        CompactNumberBox(
-            value = weightText,
-            hint = "0",
-            decimal = true,
-            modifier = Modifier.weight(1f),
-            onValueChange = { raw ->
-                weightText = raw
-                raw.replace(',', '.').toDoubleOrNull()?.let { onUpdate(set.copy(weightKg = it)) }
-            }
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(KiloColors.Surface),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (set.weightKg == 0.0) "0" else TrainingMath.formatWeight(shownWeight),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (set.weightKg == 0.0) KiloColors.TextMuted else KiloColors.TextPrimary
+            )
+        }
 
-        CompactNumberBox(
-            value = repsText,
-            hint = "0",
-            decimal = false,
-            modifier = Modifier.weight(1f),
-            onValueChange = { raw ->
-                repsText = raw
-                raw.toIntOrNull()?.let { onUpdate(set.copy(reps = it)) }
-            }
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(KiloColors.Surface),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (set.reps == 0) "0" else set.reps.toString(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (set.reps == 0) KiloColors.TextMuted else KiloColors.TextPrimary
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -1403,47 +1591,6 @@ private fun SetRow(
 }
 
 @Composable
-private fun CompactNumberBox(
-    value: String,
-    hint: String,
-    decimal: Boolean,
-    modifier: Modifier = Modifier,
-    onValueChange: (String) -> Unit
-) {
-    Box(
-        modifier = modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(KiloColors.Surface)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            cursorBrush = SolidColor(KiloColors.Crimson),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
-            ),
-            textStyle = TextStyle(
-                color = KiloColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            ),
-            decorationBox = { inner ->
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                    if (value.isEmpty()) Text(hint, color = KiloColors.TextMuted, fontSize = 13.sp)
-                    inner()
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 private fun ExercisePickerSheetContent(
     exercises: List<ExerciseEntity>,
     onPick: (ExerciseEntity) -> Unit
@@ -1457,24 +1604,36 @@ private fun ExercisePickerSheetContent(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = KiloColors.TextMuted) },
             placeholder = { Text("Поиск...") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
         )
-        LazyColumn(modifier = Modifier.height(360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(modifier = Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered, key = { it.id }) { ex ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(KiloColors.Card)
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
                         .clickable { onPick(ex) }
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(ex.name, color = KiloColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(ex.equipment, color = KiloColors.TextMuted, fontSize = 11.sp)
+                    ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 48.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(ex.name, color = KiloColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(
+                            buildString {
+                                append(ex.equipment)
+                                if (ex.resistanceProfile.isNotBlank()) append(" · ${ex.resistanceProfile}")
+                            },
+                            color = KiloColors.TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }
@@ -1484,39 +1643,56 @@ private fun ExercisePickerSheetContent(
 @Composable
 private fun CreateTemplateDialog(
     exercises: List<ExerciseEntity>,
-    defaultRestSec: Int,
+    initialName: String = "",
+    initialDesc: String = "",
+    initialPickedIds: List<Long> = emptyList(),
+    isEditing: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (String, String, List<Long>) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf(listOf<Long>()) }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var desc by remember(initialDesc) { mutableStateOf(initialDesc) }
+    var query by remember { mutableStateOf("") }
+    var picked by remember(initialPickedIds) { mutableStateOf(initialPickedIds) }
+    val filtered = remember(exercises, query) {
+        if (query.isBlank()) exercises else exercises.filter { it.name.contains(query, ignoreCase = true) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = KiloColors.Card,
-        title = { Text("Новый шаблон") },
+        title = { Text(if (isEditing) "Редактировать шаблон" else "Новый шаблон") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название (напр. Верх тела)") }, singleLine = true)
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Описание") }, singleLine = true)
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Поиск упражнения...", fontSize = 12.sp) },
+                    singleLine = true
+                )
                 Text("Упражнения (${picked.size}):", fontSize = 12.sp, color = KiloColors.TextSecondary)
-                LazyColumn(modifier = Modifier.height(220.dp)) {
-                    items(exercises, key = { it.id }) { ex ->
+                LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(filtered, key = { it.id }) { ex ->
                         val checked = ex.id in picked
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { picked = if (checked) picked - ex.id else picked + ex.id }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(vertical = 3.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Checkbox(
                                 checked = checked,
                                 onCheckedChange = { picked = if (checked) picked - ex.id else picked + ex.id },
                                 colors = CheckboxDefaults.colors(checkedColor = KiloColors.Crimson)
                             )
-                            Text(ex.name, fontSize = 13.sp, color = KiloColors.TextPrimary)
+                            ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 36.dp)
+                            Text(ex.name, fontSize = 12.sp, color = KiloColors.TextPrimary, maxLines = 2, modifier = Modifier.weight(1f))
                         }
                     }
                 }

@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -18,7 +20,7 @@ import androidx.room.withTransaction
         BodyMetricEntity::class,
         ChatMessageEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KiloVexDatabase : RoomDatabase() {
@@ -30,12 +32,18 @@ abstract class KiloVexDatabase : RoomDatabase() {
 
     suspend fun ensureSeeded() {
         val exDao = exerciseDao()
-        if (exDao.countExercises() == 0) {
-            withTransaction {
-                if (exDao.countExercises() > 0) return@withTransaction
+        withTransaction {
+            // Idempotently ensure all muscle groups (including newly added adductors & neck) exist
+            val existingMuscleIds = exDao.getAllMuscles().map { it.id }.toSet()
+            val missingMuscles = SeedData.muscles.filter { it.id !in existingMuscleIds }
+            if (missingMuscles.isNotEmpty()) {
+                exDao.insertMuscles(missingMuscles)
+            }
 
-                exDao.insertMuscles(SeedData.muscles)
-                for (seed in SeedData.exercises) {
+            // Idempotently insert missing built-in exercises and backfill photos/biomechanics on existing ones
+            for (seed in SeedData.exercises) {
+                val existing = exDao.getExerciseByName(seed.name)
+                if (existing == null) {
                     val exId = exDao.insertExercise(
                         ExerciseEntity(
                             name = seed.name,
@@ -43,7 +51,10 @@ abstract class KiloVexDatabase : RoomDatabase() {
                             instructions = seed.instructions,
                             mistakes = seed.mistakes,
                             imageUrlsCsv = seed.imageUrlsCsv,
-                            videoUrl = seed.videoUrl
+                            videoUrl = seed.videoUrl,
+                            resistanceProfile = seed.resistanceProfile,
+                            biomechanicsJoint = seed.biomechanicsJoint,
+                            biomechanicsAngles = seed.biomechanicsAngles
                         )
                     )
                     val refs = buildList {
@@ -52,21 +63,28 @@ abstract class KiloVexDatabase : RoomDatabase() {
                         seed.stabilizer.forEach { add(ExerciseMuscleCrossRef(exId, it, "STABILIZER", 0.25f)) }
                     }
                     exDao.insertMuscleLinks(refs)
-                }
-            }
-        } else {
-            // Idempotent backfill for existing installs so all built-in exercises get real photos
-            withTransaction {
-                for (seed in SeedData.exercises) {
-                    if (seed.imageUrlsCsv.isNotBlank()) {
-                        exDao.backfillImageUrlsByName(seed.name, seed.imageUrlsCsv)
-                    }
+                } else {
+                    exDao.backfillExerciseMetaByName(
+                        name = seed.name,
+                        imageUrlsCsv = seed.imageUrlsCsv,
+                        resistanceProfile = seed.resistanceProfile,
+                        biomechanicsJoint = seed.biomechanicsJoint,
+                        biomechanicsAngles = seed.biomechanicsAngles
+                    )
                 }
             }
         }
     }
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exercises ADD COLUMN resistanceProfile TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN biomechanicsJoint TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN biomechanicsAngles TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: KiloVexDatabase? = null
 
@@ -76,7 +94,10 @@ abstract class KiloVexDatabase : RoomDatabase() {
                     context.applicationContext,
                     KiloVexDatabase::class.java,
                     "kilovex.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

@@ -47,11 +47,29 @@ interface ExerciseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMuscleLinks(links: List<ExerciseMuscleCrossRef>)
 
+    @Query("SELECT * FROM exercises WHERE name = :name LIMIT 1")
+    suspend fun getExerciseByName(name: String): ExerciseEntity?
+
     @Query("UPDATE exercises SET personalNote = :note WHERE id = :exerciseId")
     suspend fun updatePersonalNote(exerciseId: Long, note: String)
 
-    @Query("UPDATE exercises SET imageUrlsCsv = :imageUrlsCsv WHERE name = :name AND (imageUrlsCsv IS NULL OR imageUrlsCsv = '')")
-    suspend fun backfillImageUrlsByName(name: String, imageUrlsCsv: String)
+    @Query(
+        """
+        UPDATE exercises
+        SET imageUrlsCsv = CASE WHEN imageUrlsCsv IS NULL OR imageUrlsCsv = '' THEN :imageUrlsCsv ELSE imageUrlsCsv END,
+            resistanceProfile = CASE WHEN resistanceProfile IS NULL OR resistanceProfile = '' THEN :resistanceProfile ELSE resistanceProfile END,
+            biomechanicsJoint = CASE WHEN biomechanicsJoint IS NULL OR biomechanicsJoint = '' THEN :biomechanicsJoint ELSE biomechanicsJoint END,
+            biomechanicsAngles = CASE WHEN biomechanicsAngles IS NULL OR biomechanicsAngles = '' THEN :biomechanicsAngles ELSE biomechanicsAngles END
+        WHERE name = :name
+        """
+    )
+    suspend fun backfillExerciseMetaByName(
+        name: String,
+        imageUrlsCsv: String,
+        resistanceProfile: String,
+        biomechanicsJoint: String,
+        biomechanicsAngles: String
+    )
 
     @Delete
     suspend fun deleteExercise(exercise: ExerciseEntity)
@@ -147,6 +165,26 @@ interface WorkoutDao {
 
     @Query("SELECT * FROM workout_sets ORDER BY sessionId ASC, id ASC")
     suspend fun getAllSets(): List<WorkoutSetEntity>
+
+    @Query(
+        """
+        SELECT ws.* FROM workout_sets ws
+        INNER JOIN workout_sessions s ON ws.sessionId = s.id
+        WHERE ws.exerciseId = :exerciseId
+          AND ws.isCompleted = 1
+          AND s.isActive = 0
+          AND (ws.weightKg > 0 OR ws.reps > 0)
+        ORDER BY s.startedAt DESC, ws.setNumber DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLastNonZeroSetForExercise(exerciseId: Long): WorkoutSetEntity?
+
+    @Query("SELECT * FROM workout_sets WHERE isCompleted = 1")
+    suspend fun getAllCompletedSets(): List<WorkoutSetEntity>
+
+    @Query("SELECT * FROM workout_sessions WHERE isActive = 0 ORDER BY startedAt DESC")
+    suspend fun getAllCompletedSessions(): List<WorkoutSessionEntity>
 
     @Query(
         """

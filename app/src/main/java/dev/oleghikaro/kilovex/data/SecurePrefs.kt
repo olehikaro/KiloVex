@@ -46,6 +46,9 @@ class SecurePrefs(context: Context) {
     private val _reminders = MutableStateFlow(loadReminders())
     val reminders: StateFlow<ReminderSettings> = _reminders.asStateFlow()
 
+    private val _useLbs = MutableStateFlow(prefs.getBoolean(KEY_USE_LBS, false))
+    val useLbs: StateFlow<Boolean> = _useLbs.asStateFlow()
+
     fun setApiKey(rawKey: String) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
@@ -101,6 +104,14 @@ class SecurePrefs(context: Context) {
 
     fun didCleanStarterTemplates(): Boolean = prefs.getBoolean(KEY_CLEANED_STARTERS, false)
     fun markStarterTemplatesCleaned() = prefs.edit().putBoolean(KEY_CLEANED_STARTERS, true).apply()
+
+    fun didSanitizeCheatData(): Boolean = prefs.getBoolean(KEY_SANITIZED_CHEAT, false)
+    fun markSanitizedCheatData() = prefs.edit().putBoolean(KEY_SANITIZED_CHEAT, true).apply()
+
+    fun setUseLbs(useLbs: Boolean) {
+        prefs.edit().putBoolean(KEY_USE_LBS, useLbs).apply()
+        _useLbs.value = useLbs
+    }
 
     private fun loadProfile() = UserProfile(
         weightKg = prefs.getFloat(KEY_WEIGHT, 80f).toDouble(),
@@ -177,5 +188,7 @@ class SecurePrefs(context: Context) {
         private const val KEY_REM_NUDGE = "rem_nudge_days"
         private const val KEY_LAST_REM_DAY = "last_rem_day"
         private const val KEY_CLEANED_STARTERS = "cleaned_starters_v1"
+        private const val KEY_SANITIZED_CHEAT = "sanitized_cheat_v1"
+        private const val KEY_USE_LBS = "use_lbs"
     }
 }

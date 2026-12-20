@@ -50,7 +50,7 @@ data class TappedMuscle3D(
     val partId: Int,
     val groupId: String,
     val nameRu: String,
-    val latin: String
+    val funcRu: String
 )
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -59,6 +59,7 @@ fun Body3DView(
     intensities: Map<String, MuscleIntensity>,
     selectedGroupId: String?,
     isolateMode: Boolean,
+    selectWholeGroup: Boolean = false,
     cameraCommand: Pair<String, Int>?, // (preset: "front"|"back"|"flip"|"reset", nonce)
     onMuscleTapped: (TappedMuscle3D) -> Unit,
     onMuscleCleared: () -> Unit,
@@ -133,9 +134,9 @@ fun Body3DView(
                     }
 
                     @JavascriptInterface
-                    fun onMuscleTapped(partId: Int, groupId: String, nameRu: String, latin: String) {
+                    fun onMuscleTapped(partId: Int, groupId: String, nameRu: String, funcRu: String) {
                         mainHandler.post {
-                            currentOnTapped(TappedMuscle3D(partId, groupId, nameRu, latin))
+                            currentOnTapped(TappedMuscle3D(partId, groupId, nameRu, funcRu))
                         }
                     }
 
@@ -184,7 +185,13 @@ fun Body3DView(
     // Sync isolate toggle
     LaunchedEffect(isReady, isolateMode) {
         if (!isReady) return@LaunchedEffect
-        webView.evaluateJavascript("window.Kilo3D && window.Kilo3D.setIsolate(${isolateMode});", null)
+        webView.evaluateJavascript("window.Kilo3D && window.Kilo3D.setIsolate($isolateMode);", null)
+    }
+
+    // Sync selection scope toggle (exact paired muscle vs whole group)
+    LaunchedEffect(isReady, selectWholeGroup) {
+        if (!isReady) return@LaunchedEffect
+        webView.evaluateJavascript("window.Kilo3D && window.Kilo3D.setSelectScope($selectWholeGroup);", null)
     }
 
     // Trigger smooth camera preset transitions

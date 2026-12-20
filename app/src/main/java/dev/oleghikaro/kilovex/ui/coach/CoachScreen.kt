@@ -87,7 +87,9 @@ private val QUICK_PROMPTS = listOf(
 fun CoachScreen(
     graph: AppGraph,
     onOpenSettings: () -> Unit,
-    onMessageToast: (String) -> Unit
+    onMessageToast: (String) -> Unit,
+    initialPrompt: String? = null,
+    onConsumeInitialPrompt: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val messages by graph.db.chatDao().observeMessages().collectAsState(initial = emptyList())
@@ -184,6 +186,18 @@ fun CoachScreen(
             )
             streamingText = ""
             isStreaming = false
+        }
+    }
+
+    LaunchedEffect(initialPrompt) {
+        if (!initialPrompt.isNullOrBlank()) {
+            val prompt = initialPrompt
+            onConsumeInitialPrompt()
+            if (hasApiKey && !isStreaming) {
+                sendPrompt(prompt)
+            } else {
+                input = prompt
+            }
         }
     }
 

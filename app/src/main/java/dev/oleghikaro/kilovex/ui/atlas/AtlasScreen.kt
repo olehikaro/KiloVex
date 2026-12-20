@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -33,6 +36,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,7 +75,8 @@ import java.time.format.DateTimeFormatter
 fun AtlasScreen(
     graph: AppGraph,
     initialMuscleFilter: String? = null,
-    onConsumeFilter: () -> Unit = {}
+    onConsumeFilter: () -> Unit = {},
+    onAskAi: (String) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val exercises by graph.db.exerciseDao().observeAllExercises().collectAsState(initial = emptyList())
@@ -79,6 +84,7 @@ fun AtlasScreen(
     val completedSessions by graph.db.workoutDao().observeCompletedSessions().collectAsState(initial = emptyList())
     val allSets by graph.db.workoutDao().observeAllSets().collectAsState(initial = emptyList())
 
+    var activeSection by remember { mutableStateOf("EXERCISES") } // EXERCISES | BIOMECHANICS
     var selectedMuscleId by remember { mutableStateOf<String?>(null) }
     var equipmentFilter by remember { mutableStateOf("Все") }
     var searchQuery by remember { mutableStateOf("") }
@@ -87,6 +93,7 @@ fun AtlasScreen(
 
     LaunchedEffect(initialMuscleFilter) {
         if (!initialMuscleFilter.isNullOrBlank()) {
+            activeSection = "EXERCISES"
             selectedMuscleId = initialMuscleFilter
             onConsumeFilter()
         }
@@ -124,125 +131,214 @@ fun AtlasScreen(
                 ) {
                     Column {
                         Text("БАЗА ЗНАНИЙ", style = KiloColors.SectionCaps)
-                        Text("Упражнения", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            if (activeSection == "EXERCISES") "Упражнения" else "Биомеханика",
+                            style = MaterialTheme.typography.headlineMedium
+                        )
                     }
-                    Text(
-                        "${filteredExercises.size} из ${exercises.size}",
-                        fontSize = 12.sp,
-                        color = KiloColors.TextMuted,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
-            }
-
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Поиск упражнения...") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Horizontal Muscle Group Pills (with live 7-day load dot!)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MuscleFilterPill(
-                        label = "Все",
-                        selected = selectedMuscleId == null,
-                        dotColor = null,
-                        onClick = { selectedMuscleId = null }
-                    )
-                    SeedData.muscles.forEach { m ->
-                        val intensity = weeklyIntensities[m.id] ?: MuscleIntensity.NONE
-                        val dot = when (intensity) {
-                            MuscleIntensity.HIGH -> KiloColors.Crimson
-                            MuscleIntensity.MEDIUM -> KiloColors.Ember
-                            MuscleIntensity.LOW -> KiloColors.Amber
-                            MuscleIntensity.NONE -> null
-                        }
-                        MuscleFilterPill(
-                            label = m.nameRu,
-                            selected = selectedMuscleId == m.id,
-                            dotColor = dot,
-                            onClick = { selectedMuscleId = if (selectedMuscleId == m.id) null else m.id }
+                    if (activeSection == "EXERCISES") {
+                        Text(
+                            "${filteredExercises.size} из ${exercises.size}",
+                            fontSize = 12.sp,
+                            color = KiloColors.TextMuted,
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
                 }
             }
 
-            // Equipment filter chips
+            // Segmented Toggle: Упражнения | Биомеханика
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SeedData.equipmentFilters.forEach { eq ->
-                        FilterChip(
-                            selected = equipmentFilter == eq,
-                            onClick = { equipmentFilter = eq },
-                            label = { Text(eq, fontSize = 12.sp) }
-                        )
-                    }
-                }
-            }
-
-            items(filteredExercises, key = { it.id }) { ex ->
-                val primaryNames = muscleLinks
-                    .filter { it.exerciseId == ex.id && it.role == "PRIMARY" }
-                    .mapNotNull { SeedData.muscleNameMap[it.muscleId] }
-                    .joinToString(", ")
-
-                Surface(
-                    color = KiloColors.Card,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(KiloColors.Card)
                         .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
-                        .clickable { activeExercise = ex }
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 64.dp)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    listOf("EXERCISES" to "Упражнения", "BIOMECHANICS" to "Биомеханика").forEach { (key, label) ->
+                        val active = activeSection == key
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (active) Color(0xFF232B3B) else Color.Transparent)
+                                .clickable { activeSection = key }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
-                                ex.name,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = KiloColors.TextPrimary,
-                                maxLines = 2
-                            )
-                            Text(
-                                "${if (primaryNames.isNotBlank()) "$primaryNames · " else ""}${ex.equipment}",
-                                fontSize = 12.sp,
-                                color = KiloColors.TextSecondary,
-                                maxLines = 1
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) Color.White else KiloColors.TextMuted
                             )
                         }
-                        if (ex.videoUrl.isNotBlank()) {
-                            Icon(Icons.Default.PlayCircle, null, tint = KiloColors.Crimson.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            if (activeSection == "BIOMECHANICS") {
+                items(SeedData.biomechanicsGuideCards, key = { it.title }) { card ->
+                    Surface(
+                        color = KiloColors.Card,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(card.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(card.subtitle, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF56D8F8))
+                            Text(card.body, style = MaterialTheme.typography.bodyMedium, color = KiloColors.TextPrimary)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KiloColors.CardElevated)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(card.example, fontSize = 12.sp, color = KiloColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            onAskAi("Объясни мне основы биомеханики в зале на моих упражнениях: какие движения лучше растят мышцы в растяжении, как подбирать углы под мой рост и пропорции?")
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Задать вопрос ИИ-тренеру по биомеханике →", fontSize = 12.sp)
+                    }
+                }
+            } else {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Поиск упражнения...") },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Horizontal Muscle Group Pills (with live 7-day load dot!)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MuscleFilterPill(
+                            label = "Все",
+                            selected = selectedMuscleId == null,
+                            dotColor = null,
+                            onClick = { selectedMuscleId = null }
+                        )
+                        SeedData.muscles.forEach { m ->
+                            val intensity = weeklyIntensities[m.id] ?: MuscleIntensity.NONE
+                            val dot = when (intensity) {
+                                MuscleIntensity.HIGH -> KiloColors.Crimson
+                                MuscleIntensity.MEDIUM -> KiloColors.Ember
+                                MuscleIntensity.LOW -> KiloColors.Amber
+                                MuscleIntensity.NONE -> null
+                            }
+                            MuscleFilterPill(
+                                label = m.nameRu,
+                                selected = selectedMuscleId == m.id,
+                                dotColor = dot,
+                                onClick = { selectedMuscleId = if (selectedMuscleId == m.id) null else m.id }
+                            )
+                        }
+                    }
+                }
+
+                // Equipment filter chips
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SeedData.equipmentFilters.forEach { eq ->
+                            FilterChip(
+                                selected = equipmentFilter == eq,
+                                onClick = { equipmentFilter = eq },
+                                label = { Text(eq, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
+                items(filteredExercises, key = { it.id }) { ex ->
+                    val primaryNames = muscleLinks
+                        .filter { it.exerciseId == ex.id && it.role == "PRIMARY" }
+                        .mapNotNull { SeedData.muscleNameMap[it.muscleId] }
+                        .joinToString(", ")
+
+                    Surface(
+                        color = KiloColors.Card,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                            .clickable { activeExercise = ex }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 64.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    ex.name,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = KiloColors.TextPrimary,
+                                    maxLines = 2
+                                )
+                                Text(
+                                    "${if (primaryNames.isNotBlank()) "$primaryNames · " else ""}${ex.equipment}",
+                                    fontSize = 12.sp,
+                                    color = KiloColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                                if (ex.resistanceProfile.isNotBlank()) {
+                                    Text(
+                                        ex.resistanceProfile,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF56D8F8)
+                                    )
+                                }
+                            }
+                            if (ex.videoUrl.isNotBlank()) {
+                                Icon(Icons.Default.PlayCircle, null, tint = KiloColors.Crimson.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
             }
         }
 
-        FloatingActionButton(
-            onClick = { showCreateCustom = true },
-            containerColor = KiloColors.Crimson,
-            contentColor = Color.White,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        ) {
-            Icon(Icons.Default.Add, "Своё упражнение")
+        if (activeSection == "EXERCISES") {
+            FloatingActionButton(
+                onClick = { showCreateCustom = true },
+                containerColor = KiloColors.Crimson,
+                contentColor = Color.White,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            ) {
+                Icon(Icons.Default.Add, "Своё упражнение")
+            }
         }
     }
 
@@ -273,6 +369,10 @@ fun AtlasScreen(
                         graph.db.exerciseDao().updatePersonalNote(ex.id, note)
                         activeExercise = ex.copy(personalNote = note)
                     }
+                },
+                onAskAiBiomechanics = { target ->
+                    activeExercise = null
+                    onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
                 }
             )
         }

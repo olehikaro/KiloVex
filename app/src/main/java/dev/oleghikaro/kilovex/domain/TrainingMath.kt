@@ -12,14 +12,58 @@ enum class MuscleIntensity {
 }
 
 object TrainingMath {
+    const val MAX_GLOBAL_WEIGHT_KG = 700.0
+    const val MAX_REPS_PER_SET = 100
+    const val MIN_BODY_WEIGHT_KG = 30.0
+    const val MAX_BODY_WEIGHT_KG = 250.0
+    private const val KG_TO_LB = 2.2046226
+
+    fun kgToLb(kg: Double): Double = kg * KG_TO_LB
+    fun lbToKg(lb: Double): Double = lb / KG_TO_LB
+
+    fun maxRealisticWeightKg(exerciseName: String, equipment: String): Double {
+        val n = exerciseName.lowercase()
+        val eq = equipment.lowercase()
+        return when {
+            "жим ногами" in n -> 700.0
+            listOf("присед", "становая", "румынская", "сумо", "мостик", "шраги").any { it in n } -> 500.0
+            listOf("жим", "тяга", "подтягиван", "отжиман", "брусья", "выпады").any { it in n } &&
+                (eq.contains("штанга") || eq.contains("тренажёр") || eq.contains("тренажер")) -> 350.0
+            eq.contains("гантели") || eq.contains("блок") || eq.contains("свой вес") -> 200.0
+            else -> 500.0
+        }
+    }
+
+    fun sanitizeWeight(rawKg: Double, maxKg: Double = 500.0): Double {
+        if (rawKg.isNaN() || rawKg.isInfinite()) return 0.0
+        return rawKg.coerceIn(0.0, maxKg)
+    }
+
+    fun sanitizeReps(rawReps: Int): Int = rawReps.coerceIn(0, MAX_REPS_PER_SET)
+
+    fun effortPercentForSet(setType: String, rir: Int?): Int = when {
+        setType == "W" -> 40
+        setType == "F" || rir == 0 -> 100
+        rir == 1 -> 90
+        rir == 2 -> 78
+        rir != null && rir >= 3 -> 65
+        else -> 78
+    }
+
+    fun computeAvgEffortPercent(sets: List<WorkoutSetEntity>): Int {
+        val working = sets.filter { it.isCompleted && it.setType != "W" && it.reps > 0 }
+        if (working.isEmpty()) return 0
+        return working.map { effortPercentForSet(it.setType, it.rir) }.average().roundToInt()
+    }
+
     fun epley1RM(weightKg: Double, reps: Int): Double {
-        if (weightKg <= 0.0 || reps <= 0) return 0.0
+        if (weightKg <= 0.0 || weightKg > MAX_GLOBAL_WEIGHT_KG || reps <= 0 || reps > MAX_REPS_PER_SET) return 0.0
         if (reps == 1) return weightKg
         return weightKg * (1.0 + reps / 30.0)
     }
 
     fun brzycki1RM(weightKg: Double, reps: Int): Double {
-        if (weightKg <= 0.0 || reps <= 0) return 0.0
+        if (weightKg <= 0.0 || weightKg > MAX_GLOBAL_WEIGHT_KG || reps <= 0 || reps > MAX_REPS_PER_SET) return 0.0
         if (reps == 1) return weightKg
         val denom = 37.0 - reps.coerceAtMost(36)
         return weightKg * (36.0 / denom)
@@ -27,6 +71,7 @@ object TrainingMath {
 
     fun computeSetVolume(weightKg: Double, reps: Int, setType: String = "N"): Double {
         if (setType == "W" || weightKg <= 0.0 || reps <= 0) return 0.0
+        if (weightKg.isNaN() || weightKg.isInfinite() || weightKg > MAX_GLOBAL_WEIGHT_KG || reps > MAX_REPS_PER_SET) return 0.0
         return weightKg * reps
     }
 
@@ -181,19 +226,15 @@ object TrainingMath {
         else String.format(java.util.Locale.US, "%02d:%02d", m, sec)
     }
 
-    fun extractYouTubeEmbedUrl(url: String): String? {
+    fun extractYouTubeVideoId(url: String): String? {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return null
-        val patterns = listOf(
-            Regex("""(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/embed/)([A-Za-z0-9_-]{11})""")
-        )
-        for (p in patterns) {
-            val match = p.find(trimmed)
-            if (match != null) {
-                val id = match.groupValues[1]
-                return "https://www.youtube.com/embed/$id?rel=0&modestbranding=1"
-            }
-        }
-        return null
+        val pattern = Regex("""(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/embed/|youtube-nocookie\.com/embed/)([A-Za-z0-9_-]{11})""")
+        return pattern.find(trimmed)?.groupValues?.get(1)
+    }
+
+    fun extractYouTubeEmbedUrl(url: String): String? {
+        val id = extractYouTubeVideoId(url) ?: return null
+        return "https://www.youtube-nocookie.com/embed/$id?playsinline=1&rel=0&modestbranding=1"
     }
 }
