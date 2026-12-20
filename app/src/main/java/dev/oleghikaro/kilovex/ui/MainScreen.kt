@@ -2,7 +2,10 @@ package dev.oleghikaro.kilovex.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
@@ -22,11 +25,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -67,6 +74,7 @@ fun MainScreen(graph: AppGraph) {
     val currentRoute = backStack?.destination?.route ?: Dest.WORKOUT.route
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var pendingAtlasMuscle by remember { mutableStateOf<String?>(null) }
 
     fun showToast(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -76,37 +84,58 @@ fun MainScreen(graph: AppGraph) {
         containerColor = KiloColors.AmoledBlack,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar(containerColor = KiloColors.Surface) {
-                Dest.entries.forEach { dest ->
-                    NavigationBarItem(
-                        selected = currentRoute == dest.route,
-                        onClick = {
-                            if (currentRoute != dest.route) {
-                                navController.navigate(dest.route) {
-                                    popUpTo(Dest.WORKOUT.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+            Column {
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
+                NavigationBar(containerColor = Color(0xFF090C11), tonalElevation = 0.dp) {
+                    Dest.entries.forEach { dest ->
+                        NavigationBarItem(
+                            selected = currentRoute == dest.route,
+                            onClick = {
+                                if (currentRoute != dest.route) {
+                                    navController.navigate(dest.route) {
+                                        popUpTo(Dest.WORKOUT.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
-                            }
-                        },
-                        icon = { Icon(dest.icon, dest.label) },
-                        label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = KiloColors.Crimson,
-                            selectedTextColor = KiloColors.Crimson,
-                            unselectedIconColor = KiloColors.TextMuted,
-                            unselectedTextColor = KiloColors.TextMuted,
-                            indicatorColor = KiloColors.Crimson.copy(alpha = 0.16f)
+                            },
+                            icon = { Icon(dest.icon, dest.label) },
+                            label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = Color.White,
+                                unselectedIconColor = KiloColors.TextMuted,
+                                unselectedTextColor = KiloColors.TextMuted,
+                                indicatorColor = KiloColors.Crimson.copy(alpha = 0.24f)
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             NavHost(navController = navController, startDestination = Dest.WORKOUT.route) {
-                composable(Dest.WORKOUT.route) { WorkoutScreen(graph) }
-                composable(Dest.ATLAS.route) { AtlasScreen(graph) }
+                composable(Dest.WORKOUT.route) {
+                    WorkoutScreen(
+                        graph = graph,
+                        onExploreMuscleExercises = { muscleGroupId ->
+                            pendingAtlasMuscle = muscleGroupId
+                            navController.navigate(Dest.ATLAS.route) {
+                                popUpTo(Dest.WORKOUT.route) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    )
+                }
+                composable(Dest.ATLAS.route) {
+                    AtlasScreen(
+                        graph = graph,
+                        initialMuscleFilter = pendingAtlasMuscle,
+                        onConsumeFilter = { pendingAtlasMuscle = null }
+                    )
+                }
                 composable(Dest.STATS.route) { StatsScreen(graph) }
                 composable(Dest.COACH.route) {
                     CoachScreen(

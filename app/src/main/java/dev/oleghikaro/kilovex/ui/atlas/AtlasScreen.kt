@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +81,11 @@ import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AtlasScreen(graph: AppGraph) {
+fun AtlasScreen(
+    graph: AppGraph,
+    initialMuscleFilter: String? = null,
+    onConsumeFilter: () -> Unit = {}
+) {
     val scope = rememberCoroutineScope()
     val exercises by graph.db.exerciseDao().observeAllExercises().collectAsState(initial = emptyList())
     val muscleLinks by graph.db.exerciseDao().observeAllMuscleLinks().collectAsState(initial = emptyList())
@@ -89,6 +94,13 @@ fun AtlasScreen(graph: AppGraph) {
 
     var heatmapMode by remember { mutableStateOf("WEEK") } // WEEK | LAST
     var selectedMuscleId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialMuscleFilter) {
+        if (!initialMuscleFilter.isNullOrBlank()) {
+            selectedMuscleId = initialMuscleFilter
+            onConsumeFilter()
+        }
+    }
     var equipmentFilter by remember { mutableStateOf("Все") }
     var searchQuery by remember { mutableStateOf("") }
     var activeExercise by remember { mutableStateOf<ExerciseEntity?>(null) }

@@ -493,14 +493,32 @@ private fun ChatBubble(
 }
 
 private fun renderSimpleMarkdown(text: String) = buildAnnotatedString {
-    val parts = text.split("**")
-    parts.forEachIndexed { idx, segment ->
-        if (idx % 2 == 1) {
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                append(segment)
-            }
-        } else {
-            append(segment)
+    val lines = text.split('\n')
+    lines.forEachIndexed { lineIdx, rawLine ->
+        val trimmed = rawLine.trimStart()
+        val isHeading = trimmed.startsWith("### ") || trimmed.startsWith("## ") || trimmed.startsWith("# ")
+        val isBullet = trimmed.startsWith("* ") || trimmed.startsWith("- ")
+        val content = when {
+            trimmed.startsWith("### ") -> trimmed.removePrefix("### ")
+            trimmed.startsWith("## ") -> trimmed.removePrefix("## ")
+            trimmed.startsWith("# ") -> trimmed.removePrefix("# ")
+            trimmed.startsWith("* ") -> "• " + trimmed.removePrefix("* ")
+            trimmed.startsWith("- ") -> "• " + trimmed.removePrefix("- ")
+            else -> rawLine
         }
+        val segments = content.split("**")
+        segments.forEachIndexed { idx, seg ->
+            val bold = isHeading || idx % 2 == 1
+            withStyle(
+                SpanStyle(
+                    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = if (isHeading) 15.sp else 14.sp,
+                    color = if (isHeading || idx % 2 == 1) Color.White else KiloColors.TextPrimary
+                )
+            ) {
+                append(seg)
+            }
+        }
+        if (lineIdx < lines.lastIndex) append('\n')
     }
 }

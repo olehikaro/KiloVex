@@ -1,8 +1,14 @@
 package dev.oleghikaro.kilovex.ui.workout
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,20 +23,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,12 +51,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,10 +73,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +86,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.data.ExerciseEntity
+import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
+import dev.oleghikaro.kilovex.data.SeedData
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
 import dev.oleghikaro.kilovex.data.WorkoutSetEntity
@@ -82,7 +95,9 @@ import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.service.RestTimerBus
+import dev.oleghikaro.kilovex.ui.components.Body3DView
 import dev.oleghikaro.kilovex.ui.components.MuscleHeatmap
+import dev.oleghikaro.kilovex.ui.components.TappedMuscle3D
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,21 +105,25 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 private val SET_TYPES = listOf("N", "W", "D", "F")
 private val SUPERSET_COLORS = listOf(KiloColors.Sky, KiloColors.Violet, KiloColors.Ember, KiloColors.Mint)
+private val CYAN_ACCENT = Color(0xFF00E5FF)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkoutScreen(graph: AppGraph) {
+fun WorkoutScreen(
+    graph: AppGraph,
+    onExploreMuscleExercises: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val activeSession by graph.db.workoutDao().observeActiveSession().collectAsState(initial = null)
     val completedSessions by graph.db.workoutDao().observeCompletedSessions().collectAsState(initial = emptyList())
+    val allSetsGlobal by graph.db.workoutDao().observeAllSets().collectAsState(initial = emptyList())
     val templates by graph.db.templateDao().observeTemplates().collectAsState(initial = emptyList())
     val allTemplateItems by graph.db.templateDao().observeAllTemplateExercises().collectAsState(initial = emptyList())
     val exercises by graph.db.exerciseDao().observeAllExercises().collectAsState(initial = emptyList())
@@ -125,6 +144,8 @@ fun WorkoutScreen(graph: AppGraph) {
             templates = templates,
             allTemplateItems = allTemplateItems,
             completedSessions = completedSessions,
+            allSets = allSetsGlobal,
+            muscleLinks = muscleLinks,
             onQuickStart = {
                 scope.launch {
                     graph.db.workoutDao().insertSession(
@@ -173,7 +194,8 @@ fun WorkoutScreen(graph: AppGraph) {
             onDeleteTemplate = { tpl ->
                 scope.launch { graph.db.templateDao().deleteTemplate(tpl) }
             },
-            onNewTemplate = { showCreateTemplate = true }
+            onNewTemplate = { showCreateTemplate = true },
+            onExploreMuscleExercises = onExploreMuscleExercises
         )
     } else {
         val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
@@ -204,7 +226,6 @@ fun WorkoutScreen(graph: AppGraph) {
 
         Box(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Sticky header
                 Surface(color = KiloColors.Surface, tonalElevation = 4.dp) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                         Row(
@@ -345,7 +366,6 @@ fun WorkoutScreen(graph: AppGraph) {
                 }
             }
 
-            // Floating rest timer banner
             if (timerState.isRunning) {
                 Surface(
                     color = KiloColors.CardElevated,
@@ -476,12 +496,12 @@ fun WorkoutScreen(graph: AppGraph) {
         AlertDialog(
             onDismissRequest = { finishSummary = null },
             containerColor = KiloColors.Card,
-            title = { Text("Тренировка завершена! 💪") },
+            title = { Text("Тренировка завершена!") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(summary.title, fontWeight = FontWeight.SemiBold, color = KiloColors.TextPrimary)
                     Text(
-                        "Время: ${TrainingMath.formatDuration(summary.durationSec)} • Тоннаж: ${TrainingMath.formatWeight(summary.volumeKg)} кг\nПодходов: ${summary.setsCount} • Рекордов (PR): ${summary.prCount}",
+                        "Время: ${TrainingMath.formatDuration(summary.durationSec)} · Тоннаж: ${TrainingMath.formatWeight(summary.volumeKg)} кг\nПодходов: ${summary.setsCount} · Рекордов (PR): ${summary.prCount}",
                         color = KiloColors.TextSecondary,
                         fontSize = 13.sp
                     )
@@ -513,27 +533,48 @@ private fun IdleWorkoutView(
     templates: List<WorkoutTemplateEntity>,
     allTemplateItems: List<TemplateExerciseEntity>,
     completedSessions: List<WorkoutSessionEntity>,
+    allSets: List<WorkoutSetEntity>,
+    muscleLinks: List<ExerciseMuscleCrossRef>,
     onQuickStart: () -> Unit,
     onStartTemplate: (WorkoutTemplateEntity) -> Unit,
     onDeleteTemplate: (WorkoutTemplateEntity) -> Unit,
-    onNewTemplate: () -> Unit
+    onNewTemplate: () -> Unit,
+    onExploreMuscleExercises: (String) -> Unit
 ) {
     val zone = ZoneId.systemDefault()
-    val ru = remember { Locale.forLanguageTag("ru") }
     val today = remember { LocalDate.now(zone) }
-    val dateHeader = remember(today) {
-        today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)).uppercase(ru)
-    }
-
-    // Current Mon..Sun week rhythm
     val monday = remember(today) { today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }
     val trainedDates = remember(completedSessions) {
         completedSessions.map { Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalDate() }.toSet()
     }
     val weekDates = remember(monday) { (0L..6L).map { monday.plusDays(it) } }
     val trainedThisWeek = weekDates.count { it in trainedDates }
+    val streakDays = remember(completedSessions) { TrainingMath.computeStreakDays(completedSessions.map { it.startedAt }) }
+    val weekAgoMs = remember { System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000 }
+    val weeklyVolume = remember(completedSessions) { completedSessions.filter { it.startedAt >= weekAgoMs }.sumOf { it.totalVolumeKg } }
 
-    // Rotate next suggested workout based on last completed template
+    var heatmapMode by remember { mutableStateOf("WEEK") } // WEEK | LAST
+    var tappedMuscle by remember { mutableStateOf<TappedMuscle3D?>(null) }
+    var isolateMode by remember { mutableStateOf(false) }
+    var cameraCommand by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var camNonce by remember { mutableIntStateOf(0) }
+
+    val muscleLoad = remember(heatmapMode, completedSessions, allSets, muscleLinks) {
+        val ids = when (heatmapMode) {
+            "LAST" -> completedSessions.firstOrNull()?.let { setOf(it.id) } ?: emptySet()
+            else -> completedSessions.filter { it.startedAt >= weekAgoMs }.map { it.id }.toSet()
+        }
+        val sets = allSets.filter { it.sessionId in ids && it.isCompleted && it.setType != "W" }
+        TrainingMath.computeMuscleLoad(sets, muscleLinks)
+    }
+    val intensities = remember(muscleLoad, heatmapMode) {
+        muscleLoad.mapValues { (_, eff) ->
+            if (heatmapMode == "LAST") TrainingMath.intensityForWorkoutSets(eff)
+            else TrainingMath.intensityForWeeklySets(eff)
+        }
+    }
+    val loadedCount = remember(intensities) { intensities.count { it.value != MuscleIntensity.NONE } }
+
     val nextTemplate = remember(templates, completedSessions) {
         if (templates.isEmpty()) return@remember null
         val lastTplId = completedSessions.firstOrNull()?.templateId
@@ -542,261 +583,504 @@ private fun IdleWorkoutView(
     }
     val routineAccents = remember { listOf(KiloColors.Crimson, KiloColors.Sky, KiloColors.Mint, KiloColors.Ember) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF05070B))
     ) {
-        // Editorial athletic header (date eyebrow + bold title + circular + button)
-        item {
+        // === FULL-BLEED 3D ANATOMICAL HERO STAGE ===
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            Body3DView(
+                intensities = intensities,
+                selectedGroupId = tappedMuscle?.groupId,
+                isolateMode = isolateMode,
+                cameraCommand = cameraCommand,
+                onMuscleTapped = { m -> tappedMuscle = m },
+                onMuscleCleared = {
+                    tappedMuscle = null
+                    isolateMode = false
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Soft bottom fade into dock
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xFF0B0E15))
+                        )
+                    )
+            )
+
+            // Top floating translucent HUD
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(dateHeader, style = KiloColors.SectionCaps)
-                    Text("Тренировка", style = MaterialTheme.typography.headlineMedium)
-                }
-                Box(
+                // Compact 7-day rhythm pill
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(KiloColors.Card)
-                        .border(1.dp, KiloColors.Hairline, CircleShape)
-                        .clickable { onNewTemplate() },
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0x990D121D))
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Default.Add, "Новый шаблон", tint = KiloColors.TextPrimary, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
-
-        // Weekly Rhythm Strip
-        item {
-            val dayLabels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
-            Surface(
-                color = KiloColors.Card,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(18.dp))
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("ЭТА НЕДЕЛЯ", style = KiloColors.SectionCaps)
-                        Text(
-                            "$trainedThisWeek тр.",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (trainedThisWeek > 0) KiloColors.Crimson else KiloColors.TextMuted
+                    weekDates.forEach { d ->
+                        val trained = d in trainedDates
+                        val isToday = d == today
+                        Box(
+                            modifier = Modifier
+                                .size(if (isToday) 8.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        trained -> KiloColors.Crimson
+                                        isToday -> Color.White.copy(alpha = 0.7f)
+                                        else -> Color.White.copy(alpha = 0.18f)
+                                    }
+                                )
                         )
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        weekDates.forEachIndexed { idx, date ->
-                            val trained = date in trainedDates
-                            val isToday = date == today
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        "$trainedThisWeek тр.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KiloColors.TextPrimary
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Frosted 7д | Крайняя toggle
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0x990D121D))
+                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(20.dp))
+                            .padding(2.dp)
+                    ) {
+                        listOf("WEEK" to "7д", "LAST" to "Крайняя").forEach { (k, label) ->
+                            val sel = heatmapMode == k
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isToday) KiloColors.CardElevated else Color.Transparent)
-                                    .padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (sel) Color(0x33FFFFFF) else Color.Transparent)
+                                    .clickable { heatmapMode = k }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Text(
-                                    dayLabels[idx],
+                                    label,
                                     fontSize = 11.sp,
-                                    color = if (isToday) KiloColors.TextPrimary else KiloColors.TextMuted,
-                                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (sel) Color.White else KiloColors.TextSecondary
                                 )
+                            }
+                        }
+                    }
+
+                    // + New Template
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x990D121D))
+                            .border(1.dp, KiloColors.Hairline, CircleShape)
+                            .clickable { onNewTemplate() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Add, "Новый шаблон", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            // Right-edge floating 3D controls
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HudCircleButton(
+                    icon = Icons.Default.Sync,
+                    contentDesc = "Повернуть",
+                    active = false,
+                    onClick = { camNonce++; cameraCommand = "flip" to camNonce }
+                )
+                HudCircleButton(
+                    icon = Icons.Default.CenterFocusStrong,
+                    contentDesc = "Изолировать",
+                    active = isolateMode,
+                    onClick = { if (tappedMuscle != null) isolateMode = !isolateMode }
+                )
+                HudCircleButton(
+                    icon = Icons.Default.RestartAlt,
+                    contentDesc = "Сброс камеры",
+                    active = false,
+                    onClick = {
+                        isolateMode = false
+                        camNonce++
+                        cameraCommand = "reset" to camNonce
+                    }
+                )
+            }
+
+            // Subtle bottom-left legend / hint
+            if (tappedMuscle == null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 14.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniLegendDot(Color(0xFFFF2A55), "Сильно")
+                    MiniLegendDot(Color(0xFFFF6D00), "Средне")
+                    MiniLegendDot(Color(0xFFFFB800), "Слабо")
+                }
+            }
+
+            // Floating Frosted Muscle Inspector Popover (modeled on user's reference, sleek dark AAA glass!)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = tappedMuscle != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.92f),
+                exit = fadeOut() + scaleOut(targetScale = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                tappedMuscle?.let { m ->
+                    val effSets = muscleLoad[m.groupId] ?: 0f
+                    val tierText = when (
+                        if (heatmapMode == "LAST") TrainingMath.intensityForWorkoutSets(effSets)
+                        else TrainingMath.intensityForWeeklySets(effSets)
+                    ) {
+                        MuscleIntensity.HIGH -> "Высокая нагрузка"
+                        MuscleIntensity.MEDIUM -> "Средняя нагрузка"
+                        MuscleIntensity.LOW -> "Лёгкая нагрузка"
+                        MuscleIntensity.NONE -> "Восстановлена"
+                    }
+                    Surface(
+                        color = Color(0xE0111622),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, CYAN_ACCENT.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        m.nameRu,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    if (m.latin.isNotBlank()) {
+                                        Text(
+                                            m.latin,
+                                            fontSize = 11.sp,
+                                            fontStyle = FontStyle.Italic,
+                                            color = CYAN_ACCENT.copy(alpha = 0.85f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        tappedMuscle = null
+                                        isolateMode = false
+                                    },
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, "Закрыть", tint = KiloColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${String.format(Locale.US, "%.1f", effSets)} подх.  ·  $tierText",
+                                    fontSize = 12.sp,
+                                    color = KiloColors.TextSecondary
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                trained -> KiloColors.Crimson
-                                                isToday -> KiloColors.TextSecondary
-                                                else -> KiloColors.Border
-                                            }
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isolateMode) CYAN_ACCENT.copy(alpha = 0.22f) else KiloColors.CardElevated)
+                                        .border(
+                                            1.dp,
+                                            if (isolateMode) CYAN_ACCENT else KiloColors.Hairline,
+                                            RoundedCornerShape(10.dp)
                                         )
+                                        .clickable { isolateMode = !isolateMode }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        if (isolateMode) "Показать всё" else "Изолировать",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isolateMode) CYAN_ACCENT else Color.White
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White)
+                                        .clickable { onExploreMuscleExercises(m.groupId) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Упражнения →",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // === ELEVATED BOTTOM DOCK (Whoop + Hevy + GymUp polish) ===
+        Surface(
+            color = Color(0xFF0B0E15),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(Color(0x22FFFFFF), Color.Transparent)),
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Split primary CTA row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val hero = nextTemplate
+                    Button(
+                        onClick = { if (hero != null) onStartTemplate(hero) else onQuickStart() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).height(52.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.Start) {
+                            val title = hero?.name?.substringBefore(" — ")?.trim() ?: "Начать"
+                            Text(
+                                "Начать $title",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1
+                            )
+                            if (hero != null) {
+                                val items = allTemplateItems.filter { it.templateId == hero.id }
+                                val setsN = items.sumOf { it.targetSets }
+                                Text(
+                                    "${items.size} упр · ~${(setsN * 2.8).toInt().coerceAtLeast(20)} мин",
+                                    fontSize = 10.sp,
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // Next Suggested Workout Hero Card
-        nextTemplate?.let { hero ->
-            item {
-                val heroItems = allTemplateItems.filter { it.templateId == hero.id }
-                val setsTotal = heroItems.sumOf { it.targetSets }
-                val estMin = (setsTotal * 2.8).toInt().coerceAtLeast(20)
-                val shortName = hero.name.substringBefore(" — ").trim()
-                val muscleTag = hero.name.substringAfter(" — ", hero.description).trim()
-
-                Surface(
-                    color = KiloColors.Card,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(20.dp))
-                ) {
-                    Column {
-                        // Subtle top crimson focus bar (2dp)
-                        Box(modifier = Modifier.fillMaxWidth().height(3.dp).background(KiloColors.Crimson))
-                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("СЛЕДУЮЩАЯ ПО ПЛАНУ", style = KiloColors.SectionCaps, color = KiloColors.Crimson)
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(shortName, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = KiloColors.TextPrimary)
-                                if (muscleTag.isNotBlank()) {
-                                    Text(muscleTag, fontSize = 14.sp, color = KiloColors.TextSecondary)
-                                }
-                            }
-                            Text(
-                                "${heroItems.size} упр.  ·  $setsTotal подх.  ·  ~$estMin мин",
-                                fontSize = 12.sp,
-                                color = KiloColors.TextMuted,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Button(
-                                onClick = { onStartTemplate(hero) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Начать тренировку", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Secondary quick start row
-        item {
-            Surface(
-                color = KiloColors.Card,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
-                    .clickable { onQuickStart() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(KiloColors.CardElevated),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Add, null, tint = KiloColors.TextPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        Column {
-                            Text("Пустая тренировка", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = KiloColors.TextPrimary)
-                            Text("Добавляй упражнения по ходу", fontSize = 12.sp, color = KiloColors.TextMuted)
-                        }
-                    }
-                    Text("→", fontSize = 16.sp, color = KiloColors.TextMuted)
-                }
-            }
-        }
-
-        // Grouped Routines List inside a single matte container with hairline dividers
-        if (templates.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("МОИ ПРОГРАММЫ", style = KiloColors.SectionCaps, modifier = Modifier.padding(horizontal = 4.dp))
-                    Surface(
-                        color = KiloColors.Card,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(KiloColors.CardElevated)
+                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
+                            .clickable { onQuickStart() }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column {
-                            templates.forEachIndexed { idx, tpl ->
-                                val items = allTemplateItems.filter { it.templateId == tpl.id }
-                                val accent = routineAccents[idx % routineAccents.size]
-                                var menuOpen by remember { mutableStateOf(false) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("Пустая", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
+                }
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onStartTemplate(tpl) }
-                                        .padding(start = 14.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(accent)
-                                    )
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            tpl.name.substringBefore(" — ").trim(),
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.sp,
-                                            color = KiloColors.TextPrimary,
-                                            maxLines = 1
-                                        )
-                                        val sub = tpl.name.substringAfter(" — ", "").trim()
-                                        Text(
-                                            "${if (sub.isNotBlank()) "$sub · " else ""}${items.size} упр. · ${items.sumOf { it.targetSets }} подх.",
-                                            fontSize = 12.sp,
-                                            color = KiloColors.TextMuted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(KiloColors.CardElevated)
-                                            .clickable { onStartTemplate(tpl) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, "Старт", tint = KiloColors.TextPrimary, modifier = Modifier.size(18.dp))
-                                    }
-                                    Box {
-                                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
-                                            Icon(Icons.Default.MoreVert, "Меню", tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp))
-                                        }
-                                        DropdownMenu(
-                                            expanded = menuOpen,
-                                            onDismissRequest = { menuOpen = false },
-                                            containerColor = KiloColors.CardElevated
+                // Horizontal Routine Carousel
+                if (templates.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        templates.forEachIndexed { idx, tpl ->
+                            val items = allTemplateItems.filter { it.templateId == tpl.id }
+                            val accent = routineAccents[idx % routineAccents.size]
+                            var menuOpen by remember { mutableStateOf(false) }
+
+                            Surface(
+                                color = KiloColors.Card,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                                    .clickable { onStartTemplate(tpl) }
+                            ) {
+                                Column {
+                                    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(accent))
+                                    Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Начать", color = KiloColors.TextPrimary) },
-                                                onClick = { menuOpen = false; onStartTemplate(tpl) }
+                                            Text(
+                                                tpl.name.substringBefore(" — ").trim(),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = KiloColors.TextPrimary,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Удалить", color = KiloColors.Crimson) },
-                                                onClick = { menuOpen = false; onDeleteTemplate(tpl) }
-                                            )
+                                            Box {
+                                                Icon(
+                                                    Icons.Default.MoreVert,
+                                                    "Меню",
+                                                    tint = KiloColors.TextMuted,
+                                                    modifier = Modifier
+                                                        .size(18.dp)
+                                                        .clickable { menuOpen = true }
+                                                )
+                                                DropdownMenu(
+                                                    expanded = menuOpen,
+                                                    onDismissRequest = { menuOpen = false },
+                                                    containerColor = KiloColors.CardElevated
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Начать", color = KiloColors.TextPrimary) },
+                                                        onClick = { menuOpen = false; onStartTemplate(tpl) }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Удалить", color = KiloColors.Crimson) },
+                                                        onClick = { menuOpen = false; onDeleteTemplate(tpl) }
+                                                    )
+                                                }
+                                            }
                                         }
+                                        val sub = tpl.name.substringAfter(" — ", tpl.description).trim()
+                                        if (sub.isNotBlank()) {
+                                            Text(sub, fontSize = 10.sp, color = KiloColors.TextSecondary, maxLines = 1)
+                                        }
+                                        Text(
+                                            "${items.size} упр · ${items.sumOf { it.targetSets }} подх",
+                                            fontSize = 10.sp,
+                                            color = KiloColors.TextMuted,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
                                     }
-                                }
-                                if (idx < templates.lastIndex) {
-                                    HorizontalDivider(color = KiloColors.Hairline, modifier = Modifier.padding(start = 29.dp))
                                 }
                             }
                         }
                     }
                 }
+
+                // Compact Telemetry Strip (Whoop / Bevel vibe)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TelemetryTile("СТРИК", "$streakDays дн", KiloColors.Crimson, Modifier.weight(1f))
+                    TelemetryTile("ТОННАЖ 7Д", "${TrainingMath.formatWeight(weeklyVolume / 1000.0)} т", KiloColors.Sky, Modifier.weight(1f))
+                    TelemetryTile("МЫШЦЫ", "$loadedCount/16", KiloColors.Mint, Modifier.weight(1f))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HudCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDesc: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (active) CYAN_ACCENT.copy(alpha = 0.24f) else Color(0x990D121D))
+            .border(1.dp, if (active) CYAN_ACCENT else KiloColors.Hairline, CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDesc, tint = if (active) CYAN_ACCENT else Color.White.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun MiniLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+        Text(label, fontSize = 10.sp, color = Color.White.copy(alpha = 0.62f))
+    }
+}
+
+@Composable
+private fun TelemetryTile(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(KiloColors.Card)
+            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+        Text(label, fontSize = 9.sp, letterSpacing = 0.8.sp, color = KiloColors.TextMuted, maxLines = 1)
     }
 }
 
@@ -822,7 +1106,7 @@ private fun ActiveExerciseCard(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, stripeColor?.copy(alpha = 0.7f) ?: KiloColors.Border, RoundedCornerShape(16.dp))
+            .border(1.dp, stripeColor?.copy(alpha = 0.7f) ?: KiloColors.Hairline, RoundedCornerShape(16.dp))
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -841,7 +1125,7 @@ private fun ActiveExerciseCard(
                         Text(exercise?.name ?: "Упражнение", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = KiloColors.TextPrimary)
                     }
                     if (!exercise?.personalNote.isNullOrBlank() && !editingNote) {
-                        Text("📌 ${exercise.personalNote}", fontSize = 12.sp, color = KiloColors.Amber, modifier = Modifier.padding(top = 2.dp))
+                        Text(exercise.personalNote, fontSize = 12.sp, color = KiloColors.Amber, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
                 IconButton(onClick = onToggleSuperset, modifier = Modifier.size(32.dp)) {
@@ -870,7 +1154,6 @@ private fun ActiveExerciseCard(
                 }
             }
 
-            // Table header
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("СЕТ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
                 Text("ПРОШЛЫЙ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(66.dp), textAlign = TextAlign.Center)
@@ -930,7 +1213,6 @@ private fun SetRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Set type badge (tap cycles N -> W -> D -> F)
         Box(
             modifier = Modifier
                 .width(30.dp)
@@ -951,7 +1233,6 @@ private fun SetRow(
             )
         }
 
-        // Previous workout ghost reference
         Text(
             text = prevText,
             fontSize = 11.sp,
@@ -960,7 +1241,6 @@ private fun SetRow(
             textAlign = TextAlign.Center
         )
 
-        // Weight input
         CompactNumberBox(
             value = weightText,
             hint = "0",
@@ -972,7 +1252,6 @@ private fun SetRow(
             }
         )
 
-        // Reps input
         CompactNumberBox(
             value = repsText,
             hint = "0",
@@ -984,7 +1263,6 @@ private fun SetRow(
             }
         )
 
-        // RIR quick cycle button (— -> 0 -> 1 -> 2 -> 3 -> 4 -> —)
         Box(
             modifier = Modifier
                 .width(34.dp)
@@ -1012,7 +1290,6 @@ private fun SetRow(
             )
         }
 
-        // Complete button + PR badge
         Box(
             modifier = Modifier
                 .size(34.dp)

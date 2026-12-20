@@ -289,7 +289,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                "KiloVex v1.0.0 • Offline-first • Все данные и API-ключ хранятся только на вашем устройстве.",
+                "KiloVex v1.0.0 • Offline-first • Все данные и API-ключ хранятся только на вашем устройстве.\n3D-модель мышц: Heatsy Body Model / Z-Anatomy / BodyParts3D (CC BY-SA 4.0).",
                 color = KiloColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(vertical = 6.dp)
