@@ -99,6 +99,9 @@ class SecurePrefs(context: Context) {
     fun getLastReminderDayKey(): String = prefs.getString(KEY_LAST_REM_DAY, "") ?: ""
     fun setLastReminderDayKey(key: String) = prefs.edit().putString(KEY_LAST_REM_DAY, key).apply()
 
+    fun didCleanStarterTemplates(): Boolean = prefs.getBoolean(KEY_CLEANED_STARTERS, false)
+    fun markStarterTemplatesCleaned() = prefs.edit().putBoolean(KEY_CLEANED_STARTERS, true).apply()
+
     private fun loadProfile() = UserProfile(
         weightKg = prefs.getFloat(KEY_WEIGHT, 80f).toDouble(),
         goal = prefs.getString(KEY_GOAL, "Гипертрофия") ?: "Гипертрофия",
@@ -173,5 +176,6 @@ class SecurePrefs(context: Context) {
         private const val KEY_REM_MINUTE = "rem_minute"
         private const val KEY_REM_NUDGE = "rem_nudge_days"
         private const val KEY_LAST_REM_DAY = "last_rem_day"
+        private const val KEY_CLEANED_STARTERS = "cleaned_starters_v1"
     }
 }

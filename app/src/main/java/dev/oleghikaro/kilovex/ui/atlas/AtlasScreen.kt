@@ -1,10 +1,5 @@
 package dev.oleghikaro.kilovex.ui.atlas
 
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,24 +7,22 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -38,10 +31,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,21 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.SeedData
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.components.ChartPoint
-import dev.oleghikaro.kilovex.ui.components.MuscleHeatmap
-import dev.oleghikaro.kilovex.ui.components.ProgressChart
+import dev.oleghikaro.kilovex.ui.components.ExerciseDetailSheet
+import dev.oleghikaro.kilovex.ui.components.ExerciseThumb
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -92,8 +79,11 @@ fun AtlasScreen(
     val completedSessions by graph.db.workoutDao().observeCompletedSessions().collectAsState(initial = emptyList())
     val allSets by graph.db.workoutDao().observeAllSets().collectAsState(initial = emptyList())
 
-    var heatmapMode by remember { mutableStateOf("WEEK") } // WEEK | LAST
     var selectedMuscleId by remember { mutableStateOf<String?>(null) }
+    var equipmentFilter by remember { mutableStateOf("Все") }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var showCreateCustom by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialMuscleFilter) {
         if (!initialMuscleFilter.isNullOrBlank()) {
@@ -101,33 +91,19 @@ fun AtlasScreen(
             onConsumeFilter()
         }
     }
-    var equipmentFilter by remember { mutableStateOf("Все") }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
-    var showCreateCustom by remember { mutableStateOf(false) }
 
-    val muscleLoad = remember(heatmapMode, completedSessions, allSets, muscleLinks) {
-        val sessionIds = when (heatmapMode) {
-            "LAST" -> completedSessions.firstOrNull()?.let { setOf(it.id) } ?: emptySet()
-            else -> {
-                val weekAgo = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
-                completedSessions.filter { it.startedAt >= weekAgo }.map { it.id }.toSet()
-            }
-        }
-        val sets = allSets.filter { it.sessionId in sessionIds && it.isCompleted && it.setType != "W" }
+    val weeklyIntensities = remember(completedSessions, allSets, muscleLinks) {
+        val weekAgo = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+        val ids = completedSessions.filter { it.startedAt >= weekAgo }.map { it.id }.toSet()
+        val sets = allSets.filter { it.sessionId in ids && it.isCompleted && it.setType != "W" }
         TrainingMath.computeMuscleLoad(sets, muscleLinks)
-    }
-
-    val intensities = remember(muscleLoad, heatmapMode) {
-        muscleLoad.mapValues { (_, eff) ->
-            if (heatmapMode == "LAST") TrainingMath.intensityForWorkoutSets(eff)
-            else TrainingMath.intensityForWeeklySets(eff)
-        }
+            .mapValues { TrainingMath.intensityForWeeklySets(it.value) }
     }
 
     val filteredExercises = remember(exercises, muscleLinks, selectedMuscleId, equipmentFilter, searchQuery) {
         exercises.filter { ex ->
-            val matchMuscle = selectedMuscleId == null || muscleLinks.any { it.exerciseId == ex.id && it.muscleId == selectedMuscleId }
+            val matchMuscle = selectedMuscleId == null ||
+                muscleLinks.any { it.exerciseId == ex.id && it.muscleId == selectedMuscleId }
             val matchEq = equipmentFilter == "Все" || ex.equipment == equipmentFilter
             val matchQ = searchQuery.isBlank() || ex.name.contains(searchQuery, ignoreCase = true)
             matchMuscle && matchEq && matchQ
@@ -137,89 +113,25 @@ fun AtlasScreen(
     Box(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column {
-                        Text("Атлас мышц", style = MaterialTheme.typography.headlineMedium)
-                        Text("Нажми на группу мышц для фильтра", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    // Clean full-width segmented toggle (never clips on narrow screens)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(KiloColors.Card)
-                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        listOf("WEEK" to "За 7 дней", "LAST" to "Крайняя тренировка").forEach { (key, label) ->
-                            val selected = heatmapMode == key
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) KiloColors.CardElevated else Color.Transparent)
-                                    .clickable { heatmapMode = key }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) KiloColors.TextPrimary else KiloColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Surface(
-                    color = KiloColors.Card,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
-                        MuscleHeatmap(
-                            intensities = intensities,
-                            selectedMuscleId = selectedMuscleId,
-                            onMuscleClick = { id ->
-                                selectedMuscleId = if (selectedMuscleId == id) null else id
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    Column {
+                        Text("БАЗА ЗНАНИЙ", style = KiloColors.SectionCaps)
+                        Text("Упражнения", style = MaterialTheme.typography.headlineMedium)
                     }
-                }
-            }
-
-            if (selectedMuscleId != null) {
-                item {
-                    val mName = SeedData.muscleNameMap[selectedMuscleId] ?: selectedMuscleId.orEmpty()
-                    val eff = muscleLoad[selectedMuscleId] ?: 0f
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(KiloColors.Crimson.copy(alpha = 0.2f))
-                            .border(1.dp, KiloColors.Crimson, RoundedCornerShape(20.dp))
-                            .clickable { selectedMuscleId = null }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            "$mName • ${String.format(java.util.Locale.US, "%.1f", eff)} эфф. подходов",
-                            color = KiloColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(Icons.Default.Close, null, tint = KiloColors.Crimson, modifier = Modifier.size(16.dp))
-                    }
+                    Text(
+                        "${filteredExercises.size} из ${exercises.size}",
+                        fontSize = 12.sp,
+                        color = KiloColors.TextMuted,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
                 }
             }
 
@@ -230,10 +142,42 @@ fun AtlasScreen(
                     placeholder = { Text("Поиск упражнения...") },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
+            // Horizontal Muscle Group Pills (with live 7-day load dot!)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MuscleFilterPill(
+                        label = "Все",
+                        selected = selectedMuscleId == null,
+                        dotColor = null,
+                        onClick = { selectedMuscleId = null }
+                    )
+                    SeedData.muscles.forEach { m ->
+                        val intensity = weeklyIntensities[m.id] ?: MuscleIntensity.NONE
+                        val dot = when (intensity) {
+                            MuscleIntensity.HIGH -> KiloColors.Crimson
+                            MuscleIntensity.MEDIUM -> KiloColors.Ember
+                            MuscleIntensity.LOW -> KiloColors.Amber
+                            MuscleIntensity.NONE -> null
+                        }
+                        MuscleFilterPill(
+                            label = m.nameRu,
+                            selected = selectedMuscleId == m.id,
+                            dotColor = dot,
+                            onClick = { selectedMuscleId = if (selectedMuscleId == m.id) null else m.id }
+                        )
+                    }
+                }
+            }
+
+            // Equipment filter chips
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -260,24 +204,32 @@ fun AtlasScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, KiloColors.Border, RoundedCornerShape(14.dp))
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
                         .clickable { activeExercise = ex }
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(ex.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = KiloColors.TextPrimary)
+                        ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 64.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                "${if (primaryNames.isNotBlank()) "$primaryNames • " else ""}${ex.equipment}",
+                                ex.name,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = KiloColors.TextPrimary,
+                                maxLines = 2
+                            )
+                            Text(
+                                "${if (primaryNames.isNotBlank()) "$primaryNames · " else ""}${ex.equipment}",
                                 fontSize = 12.sp,
-                                color = KiloColors.TextSecondary
+                                color = KiloColors.TextSecondary,
+                                maxLines = 1
                             )
                         }
                         if (ex.videoUrl.isNotBlank()) {
-                            Icon(Icons.Default.PlayCircle, null, tint = KiloColors.Crimson.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.PlayCircle, null, tint = KiloColors.Crimson.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -296,7 +248,6 @@ fun AtlasScreen(
 
     activeExercise?.let { ex ->
         val exLinks = muscleLinks.filter { it.exerciseId == ex.id }
-        val exIntensities = exLinks.associate { it.muscleId to TrainingMath.intensityForRole(it.role) }
         val sessionStarts = completedSessions.associate { it.id to it.startedAt }
         val fmt = DateTimeFormatter.ofPattern("dd.MM").withZone(ZoneId.systemDefault())
         val progressPts = allSets
@@ -315,8 +266,7 @@ fun AtlasScreen(
         ) {
             ExerciseDetailSheet(
                 exercise = ex,
-                intensities = exIntensities,
-                muscleLabels = exLinks.groupBy { it.role },
+                muscleLinks = exLinks,
                 progressPoints = progressPts,
                 onSaveNote = { note ->
                     scope.launch {
@@ -350,134 +300,36 @@ fun AtlasScreen(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ExerciseDetailSheet(
-    exercise: ExerciseEntity,
-    intensities: Map<String, MuscleIntensity>,
-    muscleLabels: Map<String, List<dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef>>,
-    progressPoints: List<ChartPoint>,
-    onSaveNote: (String) -> Unit
+private fun MuscleFilterPill(
+    label: String,
+    selected: Boolean,
+    dotColor: Color?,
+    onClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    var showPlayer by remember { mutableStateOf(false) }
-    var noteDraft by remember(exercise.id, exercise.personalNote) { mutableStateOf(exercise.personalNote) }
-    val embedUrl = remember(exercise.videoUrl) { TrainingMath.extractYouTubeEmbedUrl(exercise.videoUrl) }
-    val images = remember(exercise.imageUrlsCsv) {
-        exercise.imageUrlsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-    }
-
-    Column(
+    Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (selected) Color.White else KiloColors.Card)
+            .border(1.dp, if (selected) Color.White else KiloColors.Hairline, RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(exercise.name, style = MaterialTheme.typography.titleLarge)
-        Text(exercise.equipment, color = KiloColors.Ember, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-
-        // Muscle map for this exercise
-        Surface(color = KiloColors.Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                MuscleHeatmap(
-                    intensities = intensities,
-                    modifier = Modifier.fillMaxWidth().height(210.dp)
-                )
-                Spacer(Modifier.height(6.dp))
-                listOf("PRIMARY" to "Основные", "SECONDARY" to "Вспомогательные", "STABILIZER" to "Стабилизаторы").forEach { (role, label) ->
-                    val names = muscleLabels[role].orEmpty().mapNotNull { SeedData.muscleNameMap[it.muscleId] }.joinToString(", ")
-                    if (names.isNotBlank()) {
-                        Text("$label: $names", fontSize = 12.sp, color = KiloColors.TextSecondary)
-                    }
-                }
-            }
+        if (dotColor != null && !selected) {
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
         }
-
-        // Photo gallery if present
-        if (images.isNotEmpty()) {
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                images.forEach { url ->
-                    AsyncImage(
-                        model = url,
-                        contentDescription = exercise.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(160.dp, 120.dp).clip(RoundedCornerShape(12.dp)).background(KiloColors.Card)
-                    )
-                }
-            }
-        }
-
-        // Embedded video guide
-        if (exercise.videoUrl.isNotBlank()) {
-            if (showPlayer && embedUrl != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            webViewClient = WebViewClient()
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            loadUrl(embedUrl)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(14.dp))
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (embedUrl != null) {
-                    Button(
-                        onClick = { showPlayer = !showPlayer },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PlayCircle, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (showPlayer) "Скрыть видео" else "Смотреть технику")
-                    }
-                }
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(exercise.videoUrl)))
-                        }
-                    }
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("YouTube")
-                }
-            }
-        }
-
-        // Instructions & mistakes
-        Surface(color = KiloColors.Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Техника выполнения", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(exercise.instructions, style = MaterialTheme.typography.bodyMedium, color = KiloColors.TextPrimary)
-                if (exercise.mistakes.isNotBlank()) {
-                    Text("Частые ошибки", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = KiloColors.Crimson, modifier = Modifier.padding(top = 4.dp))
-                    Text(exercise.mistakes, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-
-        // Pinned personal note
-        OutlinedTextField(
-            value = noteDraft,
-            onValueChange = { noteDraft = it },
-            label = { Text("Закреплённая заметка (напр. сиденье 4)") },
-            trailingIcon = {
-                TextButton(onClick = { onSaveNote(noteDraft.trim()) }) { Text("Сохр.") }
-            },
-            modifier = Modifier.fillMaxWidth()
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.Black else KiloColors.TextPrimary
         )
-
-        // 1RM Progress Chart
-        Text("Прогресс расчётного 1ПМ", style = MaterialTheme.typography.titleMedium)
-        ProgressChart(points = progressPoints, unit = "кг")
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateCustomExerciseDialog(
     onDismiss: () -> Unit,
@@ -504,16 +356,21 @@ private fun CreateCustomExerciseDialog(
                         FilterChip(selected = equipment == eq, onClick = { equipment = eq }, label = { Text(eq, fontSize = 11.sp) })
                     }
                 }
-                Text("Отметь целевые мышцы на карте:", fontSize = 12.sp, color = KiloColors.TextSecondary)
-                MuscleHeatmap(
-                    intensities = selectedMuscles.associateWith { MuscleIntensity.HIGH },
-                    highlightedMuscleIds = selectedMuscles,
-                    showLegend = false,
-                    onMuscleClick = { id ->
-                        selectedMuscles = if (id in selectedMuscles) selectedMuscles - id else selectedMuscles + id
-                    },
-                    modifier = Modifier.fillMaxWidth().height(200.dp)
-                )
+                Text("Целевые мышцы:", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SeedData.muscles.forEach { m ->
+                        val sel = m.id in selectedMuscles
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) KiloColors.Crimson else KiloColors.CardElevated)
+                                .clickable { selectedMuscles = if (sel) selectedMuscles - m.id else selectedMuscles + m.id }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(m.nameRu, fontSize = 11.sp, color = if (sel) Color.White else KiloColors.TextSecondary)
+                        }
+                    }
+                }
                 OutlinedTextField(value = videoUrl, onValueChange = { videoUrl = it }, label = { Text("Ссылка на видео (необяз.)") }, singleLine = true)
                 OutlinedTextField(value = instructions, onValueChange = { instructions = it }, label = { Text("Заметки по технике") })
             }

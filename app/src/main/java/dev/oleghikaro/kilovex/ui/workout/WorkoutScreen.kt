@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,7 +98,9 @@ import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.service.RestTimerBus
 import dev.oleghikaro.kilovex.ui.components.Body3DView
-import dev.oleghikaro.kilovex.ui.components.MuscleHeatmap
+import dev.oleghikaro.kilovex.ui.components.ChartPoint
+import dev.oleghikaro.kilovex.ui.components.ExerciseDetailSheet
+import dev.oleghikaro.kilovex.ui.components.MuscleExercisesSheetContent
 import dev.oleghikaro.kilovex.ui.components.TappedMuscle3D
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import kotlinx.coroutines.delay
@@ -105,6 +109,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -145,6 +150,7 @@ fun WorkoutScreen(
             allTemplateItems = allTemplateItems,
             completedSessions = completedSessions,
             allSets = allSetsGlobal,
+            exercises = exercises,
             muscleLinks = muscleLinks,
             onQuickStart = {
                 scope.launch {
@@ -195,7 +201,9 @@ fun WorkoutScreen(
                 scope.launch { graph.db.templateDao().deleteTemplate(tpl) }
             },
             onNewTemplate = { showCreateTemplate = true },
-            onExploreMuscleExercises = onExploreMuscleExercises
+            onSaveExerciseNote = { exId, note ->
+                scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
+            }
         )
     } else {
         val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
@@ -505,11 +513,27 @@ fun WorkoutScreen(
                         color = KiloColors.TextSecondary,
                         fontSize = 13.sp
                     )
-                    MuscleHeatmap(
-                        intensities = summary.muscleIntensities,
-                        showLegend = false,
-                        modifier = Modifier.fillMaxWidth().height(190.dp)
-                    )
+                    if (summary.muscleIntensities.isNotEmpty()) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            summary.muscleIntensities.entries.take(8).forEach { (id, level) ->
+                                val c = when (level) {
+                                    MuscleIntensity.HIGH -> KiloColors.Crimson
+                                    MuscleIntensity.MEDIUM -> KiloColors.Ember
+                                    MuscleIntensity.LOW -> KiloColors.Amber
+                                    MuscleIntensity.NONE -> KiloColors.TextMuted
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(c.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(SeedData.muscleNameMap[id] ?: id, fontSize = 11.sp, color = c, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -528,18 +552,20 @@ private data class FinishSummary(
     val muscleIntensities: Map<String, MuscleIntensity>
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IdleWorkoutView(
     templates: List<WorkoutTemplateEntity>,
     allTemplateItems: List<TemplateExerciseEntity>,
     completedSessions: List<WorkoutSessionEntity>,
     allSets: List<WorkoutSetEntity>,
+    exercises: List<ExerciseEntity>,
     muscleLinks: List<ExerciseMuscleCrossRef>,
     onQuickStart: () -> Unit,
     onStartTemplate: (WorkoutTemplateEntity) -> Unit,
     onDeleteTemplate: (WorkoutTemplateEntity) -> Unit,
     onNewTemplate: () -> Unit,
-    onExploreMuscleExercises: (String) -> Unit
+    onSaveExerciseNote: (Long, String) -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val today = remember { LocalDate.now(zone) }
@@ -558,6 +584,8 @@ private fun IdleWorkoutView(
     var isolateMode by remember { mutableStateOf(false) }
     var cameraCommand by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var camNonce by remember { mutableIntStateOf(0) }
+    var showMuscleExercisesSheet by remember { mutableStateOf(false) }
+    var detailExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
 
     val muscleLoad = remember(heatmapMode, completedSessions, allSets, muscleLinks) {
         val ids = when (heatmapMode) {
@@ -853,17 +881,20 @@ private fun IdleWorkoutView(
                                         color = if (isolateMode) CYAN_ACCENT else Color.White
                                     )
                                 }
+                                val muscleExercisesCount = remember(m.groupId, muscleLinks) {
+                                    muscleLinks.filter { it.muscleId == m.groupId }.map { it.exerciseId }.distinct().size
+                                }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color.White)
-                                        .clickable { onExploreMuscleExercises(m.groupId) }
+                                        .clickable { showMuscleExercisesSheet = true }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        "Упражнения →",
+                                        "Упражнения ($muscleExercisesCount)",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.Black
@@ -911,9 +942,9 @@ private fun IdleWorkoutView(
                         Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
                         Column(horizontalAlignment = Alignment.Start) {
-                            val title = hero?.name?.substringBefore(" — ")?.trim() ?: "Начать"
+                            val label = hero?.name?.substringBefore(" — ")?.trim()?.let { "Начать $it" } ?: "Начать тренировку"
                             Text(
-                                "Начать $title",
+                                label,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 maxLines = 1
@@ -937,13 +968,13 @@ private fun IdleWorkoutView(
                             .clip(RoundedCornerShape(16.dp))
                             .background(KiloColors.CardElevated)
                             .border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
-                            .clickable { onQuickStart() }
+                            .clickable { if (hero != null) onQuickStart() else onNewTemplate() }
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text("Пустая", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text(if (hero != null) "Пустая" else "Программа", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
                 }
@@ -1037,6 +1068,65 @@ private fun IdleWorkoutView(
                     TelemetryTile("МЫШЦЫ", "$loadedCount/16", KiloColors.Mint, Modifier.weight(1f))
                 }
             }
+        }
+    }
+
+    // In-place Muscle Exercises Sheet RIGHT OVER the 3D body!
+    if (showMuscleExercisesSheet && tappedMuscle != null) {
+        val tm = tappedMuscle!!
+        val exById = remember(exercises) { exercises.associateBy { it.id } }
+        val roleOrder = mapOf("PRIMARY" to 0, "SECONDARY" to 1, "STABILIZER" to 2)
+        val listForMuscle = remember(tm.groupId, muscleLinks, exById) {
+            muscleLinks
+                .filter { it.muscleId == tm.groupId }
+                .mapNotNull { ref -> exById[ref.exerciseId]?.let { it to ref.role } }
+                .sortedBy { roleOrder[it.second] ?: 3 }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showMuscleExercisesSheet = false },
+            containerColor = KiloColors.Surface
+        ) {
+            MuscleExercisesSheetContent(
+                muscleNameRu = tm.nameRu,
+                latin = tm.latin,
+                effectiveSets = muscleLoad[tm.groupId] ?: 0f,
+                exercisesWithRole = listForMuscle,
+                onPickExercise = { ex ->
+                    showMuscleExercisesSheet = false
+                    detailExercise = ex
+                }
+            )
+        }
+    }
+
+    // Full Exercise Detail Sheet with Start/Finish technique photos & YouTube guide
+    detailExercise?.let { ex ->
+        val exLinks = muscleLinks.filter { it.exerciseId == ex.id }
+        val sessionStarts = completedSessions.associate { it.id to it.startedAt }
+        val fmt = DateTimeFormatter.ofPattern("dd.MM").withZone(ZoneId.systemDefault())
+        val progressPts = allSets
+            .filter { it.exerciseId == ex.id && it.isCompleted && it.setType != "W" && it.sessionId in sessionStarts }
+            .groupBy { it.sessionId }
+            .mapNotNull { (sId, sets) ->
+                val ts = sessionStarts[sId] ?: return@mapNotNull null
+                ts to sets.maxOf { TrainingMath.epley1RM(it.weightKg, it.reps) }
+            }
+            .sortedBy { it.first }
+            .map { ChartPoint(fmt.format(Instant.ofEpochMilli(it.first)), it.second) }
+
+        ModalBottomSheet(
+            onDismissRequest = { detailExercise = null },
+            containerColor = KiloColors.Surface
+        ) {
+            ExerciseDetailSheet(
+                exercise = ex,
+                muscleLinks = exLinks,
+                progressPoints = progressPts,
+                onSaveNote = { note ->
+                    onSaveExerciseNote(ex.id, note)
+                    detailExercise = ex.copy(personalNote = note)
+                }
+            )
         }
     }
 }

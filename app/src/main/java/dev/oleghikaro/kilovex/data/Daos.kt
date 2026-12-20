@@ -50,6 +50,9 @@ interface ExerciseDao {
     @Query("UPDATE exercises SET personalNote = :note WHERE id = :exerciseId")
     suspend fun updatePersonalNote(exerciseId: Long, note: String)
 
+    @Query("UPDATE exercises SET imageUrlsCsv = :imageUrlsCsv WHERE name = :name AND (imageUrlsCsv IS NULL OR imageUrlsCsv = '')")
+    suspend fun backfillImageUrlsByName(name: String, imageUrlsCsv: String)
+
     @Delete
     suspend fun deleteExercise(exercise: ExerciseEntity)
 
@@ -100,6 +103,9 @@ interface TemplateDao {
 
     @Delete
     suspend fun deleteTemplate(template: WorkoutTemplateEntity)
+
+    @Query("DELETE FROM workout_templates WHERE name IN (:names)")
+    suspend fun deleteByExactNames(names: List<String>)
 
     @Transaction
     suspend fun saveTemplateWithExercises(

@@ -27,6 +27,10 @@ class AppGraph(app: Application) {
     init {
         appScope.launch {
             db.ensureSeeded()
+            if (!prefs.didCleanStarterTemplates()) {
+                db.templateDao().deleteByExactNames(dev.oleghikaro.kilovex.data.SeedData.legacyStarterTemplateNames)
+                prefs.markStarterTemplatesCleaned()
+            }
             _ready.value = true
             ReminderWorker.schedule(app, prefs.reminders.value.enabled)
         }

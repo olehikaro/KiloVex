@@ -399,11 +399,10 @@ def build_muscles_ru():
 
         for side in (0, 1):
             code = 1 + 2 * leaf_idx + side
-            side_ru = "левая" if side == 0 else "правая"
             parts_out[str(code)] = {
                 "groupId": kv_group,
                 "groupIndex": kv_idx,
-                "nameRu": f"{ru_base} ({side_ru})",
+                "nameRu": ru_base,
                 "latin": latin,
                 "side": "L" if side == 0 else "R",
             }

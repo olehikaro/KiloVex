@@ -30,52 +30,38 @@ abstract class KiloVexDatabase : RoomDatabase() {
 
     suspend fun ensureSeeded() {
         val exDao = exerciseDao()
-        if (exDao.countExercises() > 0) return
+        if (exDao.countExercises() == 0) {
+            withTransaction {
+                if (exDao.countExercises() > 0) return@withTransaction
 
-        withTransaction {
-            if (exDao.countExercises() > 0) return@withTransaction
-
-            exDao.insertMuscles(SeedData.muscles)
-            val idByName = mutableMapOf<String, Long>()
-            for (seed in SeedData.exercises) {
-                val exId = exDao.insertExercise(
-                    ExerciseEntity(
-                        name = seed.name,
-                        equipment = seed.equipment,
-                        instructions = seed.instructions,
-                        mistakes = seed.mistakes,
-                        imageUrlsCsv = seed.imageUrlsCsv,
-                        videoUrl = seed.videoUrl
+                exDao.insertMuscles(SeedData.muscles)
+                for (seed in SeedData.exercises) {
+                    val exId = exDao.insertExercise(
+                        ExerciseEntity(
+                            name = seed.name,
+                            equipment = seed.equipment,
+                            instructions = seed.instructions,
+                            mistakes = seed.mistakes,
+                            imageUrlsCsv = seed.imageUrlsCsv,
+                            videoUrl = seed.videoUrl
+                        )
                     )
-                )
-                idByName[seed.name] = exId
-                val refs = buildList {
-                    seed.primary.forEach { add(ExerciseMuscleCrossRef(exId, it, "PRIMARY", 1.0f)) }
-                    seed.secondary.forEach { add(ExerciseMuscleCrossRef(exId, it, "SECONDARY", 0.5f)) }
-                    seed.stabilizer.forEach { add(ExerciseMuscleCrossRef(exId, it, "STABILIZER", 0.25f)) }
+                    val refs = buildList {
+                        seed.primary.forEach { add(ExerciseMuscleCrossRef(exId, it, "PRIMARY", 1.0f)) }
+                        seed.secondary.forEach { add(ExerciseMuscleCrossRef(exId, it, "SECONDARY", 0.5f)) }
+                        seed.stabilizer.forEach { add(ExerciseMuscleCrossRef(exId, it, "STABILIZER", 0.25f)) }
+                    }
+                    exDao.insertMuscleLinks(refs)
                 }
-                exDao.insertMuscleLinks(refs)
             }
-
-            val tplDao = templateDao()
-            for (tpl in SeedData.starterTemplates) {
-                val tplId = tplDao.insertTemplate(
-                    WorkoutTemplateEntity(name = tpl.name, description = tpl.description)
-                )
-                val items = tpl.items.mapIndexedNotNull { idx, item ->
-                    val exId = idByName[item.exerciseName] ?: return@mapIndexedNotNull null
-                    TemplateExerciseEntity(
-                        templateId = tplId,
-                        exerciseId = exId,
-                        sortOrder = idx,
-                        targetSets = item.sets,
-                        targetRepsMin = item.repsMin,
-                        targetRepsMax = item.repsMax,
-                        restSeconds = item.restSec,
-                        supersetGroup = item.supersetGroup
-                    )
+        } else {
+            // Idempotent backfill for existing installs so all built-in exercises get real photos
+            withTransaction {
+                for (seed in SeedData.exercises) {
+                    if (seed.imageUrlsCsv.isNotBlank()) {
+                        exDao.backfillImageUrlsByName(seed.name, seed.imageUrlsCsv)
+                    }
                 }
-                tplDao.insertTemplateExercises(items)
             }
         }
     }
