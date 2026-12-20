@@ -158,8 +158,7 @@ class SecurePrefs(context: Context) {
         private const val KEY_ALIAS = "kilovex_gemini_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
-        val AVAILABLE_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+        const val DEFAULT_MODEL = "auto"
 
         private const val KEY_API_ENCRYPTED = "api_key_enc"
         private const val KEY_MODEL = "gemini_model"

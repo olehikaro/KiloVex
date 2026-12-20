@@ -27,11 +27,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -92,7 +92,6 @@ fun CoachScreen(
     val scope = rememberCoroutineScope()
     val messages by graph.db.chatDao().observeMessages().collectAsState(initial = emptyList())
     val hasApiKey by graph.prefs.hasApiKey.collectAsState()
-    val model by graph.prefs.geminiModel.collectAsState()
     val profile by graph.prefs.profile.collectAsState()
 
     var input by remember { mutableStateOf("") }
@@ -149,7 +148,6 @@ fun CoachScreen(
 
             graph.gemini.streamChat(
                 apiKey = graph.prefs.getApiKey(),
-                model = model,
                 contextSummary = ctx.text,
                 history = historySnapshot,
                 userText = text,
@@ -202,7 +200,7 @@ fun CoachScreen(
                     Column {
                         Text("ИИ-Тренер", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            model,
+                            if (hasApiKey) "Онлайн • автоподбор" else "Подключи API-ключ",
                             fontSize = 11.sp,
                             color = if (hasApiKey) KiloColors.Mint else KiloColors.Amber
                         )
@@ -391,7 +389,7 @@ fun CoachScreen(
                     enabled = input.isNotBlank() && !isStreaming,
                     onClick = { sendPrompt(input) }
                 ) {
-                    Icon(Icons.Default.Send, "Отправить", tint = if (input.isNotBlank() && !isStreaming) KiloColors.Crimson else KiloColors.TextMuted)
+                    Icon(Icons.AutoMirrored.Filled.Send, "Отправить", tint = if (input.isNotBlank() && !isStreaming) KiloColors.Crimson else KiloColors.TextMuted)
                 }
             }
         }

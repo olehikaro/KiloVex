@@ -91,7 +91,7 @@ fun StatsScreen(graph: AppGraph) {
     val bodyMetrics by graph.db.bodyMetricDao().observeAll().collectAsState(initial = emptyList())
 
     val zone = ZoneId.systemDefault()
-    val ruLocale = Locale("ru")
+    val ruLocale = Locale.forLanguageTag("ru")
     var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedSession by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
 

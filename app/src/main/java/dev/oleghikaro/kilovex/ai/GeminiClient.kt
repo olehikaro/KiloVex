@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import dev.oleghikaro.kilovex.data.ChatMessageEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -84,9 +85,16 @@ sealed class GeminiStreamEvent {
 
 class GeminiClient(private val context: Context) {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    @Volatile
+    private var cachedModelsKeyHash: Int = 0
+    @Volatile
+    private var cachedRankedModels: List<String> = emptyList()
+    @Volatile
+    private var preferredWorkingModel: String? = null
 
     private val systemPrompt = """
         Ты — спортивный физиолог и силовой тренер внутри приложения KiloVex.
@@ -95,43 +103,65 @@ class GeminiClient(private val context: Context) {
         Когда пользователь просит составить тренировку, программу или план на день, обязательно вызови инструмент create_workout_template с конкретными упражнениями на русском языке, подходами, диапазоном повторений и отдыхом, а в тексте кратко объясни выбор.
     """.trimIndent()
 
-    suspend fun testApiKey(apiKey: String, model: String): Result<String> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalArgumentException("API-ключ пуст"))
-        runCatching {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+    suspend fun testApiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext Result.failure(IllegalArgumentException("API-ключ пуст"))
+
+        val candidates = getCandidatesForRequest(key)
+        var lastError = "Не удалось подключиться к Gemini"
+
+        for (model in candidates) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
             val body = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", "Ответь одним словом: OK")))
+                    put("parts", JSONArray().put(JSONObject().put("text", "Reply OK")))
                 }))
             }
             val req = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", key)
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error(friendlyHttpError(resp.code, resp.body?.string().orEmpty()))
+
+            try {
+                http.newCall(req).execute().use { resp ->
+                    Log.i(TAG, "test model=$model code=${resp.code}")
+                    if (resp.isSuccessful) {
+                        preferredWorkingModel = model
+                        return@withContext Result.success("Ключ работает! ИИ-тренер готов")
+                    }
+                    val rawBody = resp.body?.string().orEmpty()
+                    Log.w(TAG, "test fail model=$model code=${resp.code} msg=${extractErrorMessage(rawBody).take(140)}")
+                    if (isFatalKeyOrRegionError(resp.code, rawBody)) {
+                        return@withContext Result.failure(IllegalStateException(friendlyHttpError(resp.code, rawBody)))
+                    }
+                    lastError = friendlyHttpError(resp.code, rawBody)
+                    if (!isRetryableModelError(resp.code)) {
+                        return@withContext Result.failure(IllegalStateException(lastError))
+                    }
                 }
-                "Ключ рабочий ($model)"
+            } catch (e: Exception) {
+                Log.w(TAG, "test exc model=$model ${e.javaClass.simpleName}: ${e.message}")
+                lastError = "Ошибка сети: ${e.localizedMessage ?: "нет соединения"}"
             }
         }
+        Result.failure(IllegalStateException(lastError))
     }
 
     fun streamChat(
         apiKey: String,
-        model: String,
         contextSummary: String,
         history: List<ChatMessageEntity>,
         userText: String,
         imageUri: String?
     ): Flow<GeminiStreamEvent> = flow {
-        if (apiKey.isBlank()) {
+        val key = apiKey.trim()
+        if (key.isBlank()) {
             emit(GeminiStreamEvent.Error("Добавьте API-ключ Gemini в разделе «Профиль»."))
             return@flow
         }
 
         val contents = JSONArray()
-        // Include last 10 turns for compact token usage
         for (msg in history.takeLast(10)) {
             if (msg.text.isBlank()) continue
             contents.put(JSONObject().apply {
@@ -171,54 +201,147 @@ class GeminiClient(private val context: Context) {
             })
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
-        val req = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        val bodyBytes = payload.toString().toRequestBody("application/json".toMediaType())
+        val candidates = getCandidatesForRequest(key)
+        var lastError = "Не удалось получить ответ от Gemini."
 
-        try {
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    emit(GeminiStreamEvent.Error(friendlyHttpError(resp.code, resp.body?.string().orEmpty())))
-                    return@flow
-                }
-                val source = resp.body?.source() ?: run {
-                    emit(GeminiStreamEvent.Error("Пустой ответ от Gemini."))
-                    return@flow
-                }
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val jsonStr = line.removePrefix("data:").trim()
-                    if (jsonStr.isEmpty() || jsonStr == "[DONE]") continue
-                    val chunk = runCatching { JSONObject(jsonStr) }.getOrNull() ?: continue
-                    val candidates = chunk.optJSONArray("candidates") ?: continue
-                    for (c in 0 until candidates.length()) {
-                        val parts = candidates.getJSONObject(c)
-                            .optJSONObject("content")
-                            ?.optJSONArray("parts") ?: continue
-                        for (p in 0 until parts.length()) {
-                            val part = parts.getJSONObject(p)
-                            if (part.has("text")) {
-                                val t = part.optString("text")
-                                if (t.isNotEmpty()) emit(GeminiStreamEvent.TextDelta(t))
-                            }
-                            if (part.has("functionCall")) {
-                                val fc = part.getJSONObject("functionCall")
-                                if (fc.optString("name") == "create_workout_template") {
-                                    val args = fc.optJSONObject("args") ?: continue
-                                    parseProposal(args)?.let { emit(GeminiStreamEvent.ProposedTemplate(it)) }
+        for (model in candidates) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", key)
+                .post(bodyBytes)
+                .build()
+
+            var emittedAnything = false
+            try {
+                http.newCall(req).execute().use { resp ->
+                    Log.i(TAG, "chat model=$model code=${resp.code}")
+                    if (!resp.isSuccessful) {
+                        val rawBody = resp.body?.string().orEmpty()
+                        Log.w(TAG, "chat fail model=$model code=${resp.code} msg=${extractErrorMessage(rawBody).take(140)}")
+                        if (isFatalKeyOrRegionError(resp.code, rawBody)) {
+                            emit(GeminiStreamEvent.Error(friendlyHttpError(resp.code, rawBody)))
+                            return@flow
+                        }
+                        lastError = friendlyHttpError(resp.code, rawBody)
+                        if (isRetryableModelError(resp.code)) {
+                            return@use
+                        }
+                        emit(GeminiStreamEvent.Error(lastError))
+                        return@flow
+                    }
+
+                    val source = resp.body?.source() ?: return@use
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val jsonStr = line.removePrefix("data:").trim()
+                        if (jsonStr.isEmpty() || jsonStr == "[DONE]") continue
+                        val chunk = runCatching { JSONObject(jsonStr) }.getOrNull() ?: continue
+                        val candidatesArr = chunk.optJSONArray("candidates") ?: continue
+                        for (c in 0 until candidatesArr.length()) {
+                            val parts = candidatesArr.getJSONObject(c)
+                                .optJSONObject("content")
+                                ?.optJSONArray("parts") ?: continue
+                            for (p in 0 until parts.length()) {
+                                val part = parts.getJSONObject(p)
+                                if (part.has("text")) {
+                                    val t = part.optString("text")
+                                    if (t.isNotEmpty()) {
+                                        emittedAnything = true
+                                        preferredWorkingModel = model
+                                        emit(GeminiStreamEvent.TextDelta(t))
+                                    }
+                                }
+                                if (part.has("functionCall")) {
+                                    val fc = part.getJSONObject("functionCall")
+                                    if (fc.optString("name") == "create_workout_template") {
+                                        val args = fc.optJSONObject("args") ?: continue
+                                        parseProposal(args)?.let {
+                                            emittedAnything = true
+                                            preferredWorkingModel = model
+                                            emit(GeminiStreamEvent.ProposedTemplate(it))
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    if (emittedAnything) return@flow
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "chat exc model=$model ${e.javaClass.simpleName}: ${e.message}")
+                if (emittedAnything) {
+                    emit(GeminiStreamEvent.Error("Связь прервалась: ${e.localizedMessage ?: "нет соединения"}"))
+                    return@flow
+                }
+                lastError = "Ошибка сети: ${e.localizedMessage ?: "таймаут"}"
+            }
+        }
+
+        emit(GeminiStreamEvent.Error(lastError))
+    }.flowOn(Dispatchers.IO)
+
+    private fun getCandidatesForRequest(apiKey: String): List<String> {
+        val ranked = getRankedModels(apiKey)
+        val pref = preferredWorkingModel
+        val ordered = if (pref != null && pref in ranked) listOf(pref) + ranked.filter { it != pref } else ranked
+        return ordered.take(5)
+    }
+
+    private fun getRankedModels(apiKey: String): List<String> {
+        val keyHash = apiKey.hashCode()
+        if (cachedModelsKeyHash == keyHash && cachedRankedModels.isNotEmpty()) {
+            return cachedRankedModels
+        }
+        val discovered = discoverModels(apiKey)
+        val ranked = if (discovered.isNotEmpty()) rankModels(discovered) else FALLBACK_CASCADE
+        Log.i(TAG, "discovered=${discovered.size} top=${ranked.take(5)}")
+        cachedModelsKeyHash = keyHash
+        cachedRankedModels = ranked
+        return ranked
+    }
+
+    private fun discoverModels(apiKey: String): List<String> = runCatching {
+        val req = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            Log.i(TAG, "discover code=${resp.code}")
+            if (!resp.isSuccessful) return@runCatching emptyList()
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val arr = root.optJSONArray("models") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val m = arr.getJSONObject(i)
+                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                    val supportsGen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                    if (!supportsGen) continue
+                    val name = m.optString("name").removePrefix("models/")
+                    if (name.isNotBlank()) add(name)
                 }
             }
-        } catch (e: Exception) {
-            emit(GeminiStreamEvent.Error("Ошибка сети: ${e.localizedMessage ?: "нет соединения"}"))
         }
-    }.flowOn(Dispatchers.IO)
+    }.getOrDefault(emptyList())
+
+    private fun isRetryableModelError(code: Int): Boolean =
+        code == 404 || code == 429 || code == 500 || code == 503
+
+    private fun isFatalKeyOrRegionError(code: Int, rawBody: String): Boolean {
+        if (code == 401) return true
+        val low = rawBody.lowercase()
+        if (code == 400 && low.contains("api_key_invalid")) return true
+        if (code == 400 && low.contains("location is not supported")) return true
+        if (code == 403 && (low.contains("api_key") || low.contains("permission_denied") || low.contains("location"))) return true
+        return false
+    }
+
+    private fun extractErrorMessage(rawBody: String): String = runCatching {
+        JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+    }.getOrDefault("")
 
     private fun parseProposal(args: JSONObject): AiTemplateProposal? {
         val name = args.optString("name").ifBlank { return null }
@@ -282,15 +405,84 @@ class GeminiClient(private val context: Context) {
     }.getOrNull()
 
     private fun friendlyHttpError(code: Int, rawBody: String): String {
-        val detail = runCatching {
-            JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
-        }.getOrDefault("")
+        val detail = extractErrorMessage(rawBody)
+        val low = detail.lowercase()
+        if (low.contains("location is not supported")) {
+            return "Gemini API недоступен в вашем регионе без VPN."
+        }
         return when (code) {
-            400 -> "Некорректный запрос к Gemini ($detail)"
-            401, 403 -> "Неверный API-ключ или нет доступа. Проверьте ключ в Профиле."
-            404 -> "Модель не найдена. Попробуйте gemini-2.5-flash."
-            429 -> "Превышен лимит запросов (429). Подождите минуту."
-            else -> "Ошибка Gemini ($code): ${detail.ifBlank { "попробуйте позже" }}"
+            400 -> if (low.contains("api_key")) "Неверный API-ключ из Google AI Studio." else "Некорректный запрос к ИИ ($detail)"
+            401, 403 -> "Ключ не имеет доступа (${detail.take(80).ifBlank { "проверьте ключ из Google AI Studio" }})."
+            429 -> "Лимит бесплатного тарифа временно исчерпан. Подождите минуту."
+            else -> "ИИ временно недоступен ($code). Попробуйте позже."
+        }
+    }
+
+    companion object {
+        private const val TAG = "KiloVexAI"
+        val FALLBACK_CASCADE = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.1-pro",
+            "gemini-3-flash",
+            "gemini-3-flash-preview",
+            "gemini-4-hydrogen",
+            "gemini-helium",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+        )
+
+        private val NON_CHAT_TOKENS = listOf(
+            "embedding", "imagen", "veo", "tts", "audio", "image",
+            "aqa", "lyria", "robotics", "computer-use", "gemma", "learnlm", "bisheng"
+        )
+
+        /**
+         * Filters non-chat models and ranks newest modern Gemini 3.x / 4.x models first,
+         * automatically cascading down to lighter models when quotas or access gates apply.
+         */
+        fun rankModels(discovered: List<String>): List<String> {
+            val chatOnly = discovered
+                .map { it.removePrefix("models/").trim() }
+                .filter { name ->
+                    val low = name.lowercase()
+                    low.startsWith("gemini-") && NON_CHAT_TOKENS.none { low.contains(it) }
+                }
+                .distinct()
+
+            if (chatOnly.isEmpty()) return FALLBACK_CASCADE
+
+            val exactRank = FALLBACK_CASCADE.withIndex().associate { it.value to it.index }
+            return chatOnly.sortedWith(
+                compareBy<String>(
+                    { name -> exactRank[name] ?: 1000 },
+                    { name ->
+                        val low = name.lowercase()
+                        when {
+                            low.startsWith("gemini-4") -> 0
+                            low.startsWith("gemini-3") -> 1
+                            low.startsWith("gemini-helium") -> 2
+                            low.startsWith("gemini-2.5") -> 3
+                            low.startsWith("gemini-2.0") -> 4
+                            else -> 5
+                        }
+                    },
+                    { name ->
+                        val low = name.lowercase()
+                        when {
+                            low.contains("flash-lite") -> 2
+                            low.contains("flash") -> 0
+                            low.contains("pro") -> 1
+                            else -> 3
+                        }
+                    },
+                    { name -> name }
+                )
+            )
         }
     }
 }

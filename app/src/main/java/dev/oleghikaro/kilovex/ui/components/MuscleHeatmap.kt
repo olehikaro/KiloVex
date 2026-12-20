@@ -24,11 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
@@ -49,15 +52,33 @@ private data class MuscleRegionShape(
         val r = Region()
         r.setPath(
             path,
-            Region(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt() + 1, bounds.bottom.toInt() + 1)
+            Region(
+                bounds.left.toInt() - 1,
+                bounds.top.toInt() - 1,
+                bounds.right.toInt() + 2,
+                bounds.bottom.toInt() + 2
+            )
         )
         r
     }
 }
 
-private fun poly(vararg pts: Pair<Float, Float>): AndroidPath = AndroidPath().apply {
-    moveTo(pts[0].first, pts[0].second)
-    for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second)
+/**
+ * Smooth closed organic loop using quadratic Bezier midpoints (Catmull-like curve)
+ * so every silhouette and muscle group looks sculpted rather than blocky.
+ */
+private fun smoothClosed(vararg pts: Pair<Float, Float>): AndroidPath = AndroidPath().apply {
+    val n = pts.size
+    fun mid(a: Pair<Float, Float>, b: Pair<Float, Float>) =
+        ((a.first + b.first) * 0.5f) to ((a.second + b.second) * 0.5f)
+    val start = mid(pts[n - 1], pts[0])
+    moveTo(start.first, start.second)
+    for (i in 0 until n) {
+        val cur = pts[i]
+        val next = pts[(i + 1) % n]
+        val m = mid(cur, next)
+        quadTo(cur.first, cur.second, m.first, m.second)
+    }
     close()
 }
 
@@ -69,72 +90,93 @@ private fun mirror(points: List<Pair<Float, Float>>): List<Pair<Float, Float>> =
     points.map { (VIEW_W - it.first) to it.second }
 
 private fun bothSides(id: String, leftPoints: List<Pair<Float, Float>>): List<MuscleRegionShape> = listOf(
-    MuscleRegionShape(id, poly(*leftPoints.toTypedArray())),
-    MuscleRegionShape(id, poly(*mirror(leftPoints).toTypedArray()))
+    MuscleRegionShape(id, smoothClosed(*leftPoints.toTypedArray())),
+    MuscleRegionShape(id, smoothClosed(*mirror(leftPoints).toTypedArray()))
 )
 
 private fun buildHeadAndTorsoSilhouette(): List<AndroidPath> = listOf(
-    oval(100f, 32f, 18f, 22f), // head
-    poly(89f to 52f, 111f to 52f, 116f to 68f, 84f to 68f), // neck
-    // torso + shoulders + hips outline
-    poly(
-        52f to 74f, 148f to 74f,
-        156f to 108f, 140f to 122f,
-        135f to 198f, 142f to 228f,
-        100f to 236f,
-        58f to 228f, 65f to 198f,
-        60f to 122f, 44f to 108f
+    // Head
+    oval(100f, 34f, 17f, 22f),
+    // Neck + upper trap collar
+    smoothClosed(
+        89f to 52f, 111f to 52f,
+        118f to 70f, 100f to 74f, 82f to 70f
     ),
-    // left arm outline
-    poly(46f to 84f, 56f to 114f, 42f to 170f, 32f to 218f, 20f to 214f, 26f to 162f, 34f to 106f),
-    // right arm outline
-    poly(154f to 84f, 144f to 114f, 158f to 170f, 168f to 218f, 180f to 214f, 174f to 162f, 166f to 106f),
-    // left leg outline
-    poly(62f to 224f, 97f to 232f, 94f to 316f, 88f to 402f, 70f to 402f, 63f to 318f, 58f to 256f),
-    // right leg outline
-    poly(138f to 224f, 103f to 232f, 106f to 316f, 112f to 402f, 130f to 402f, 137f to 318f, 142f to 256f)
+    // Sculpted athletic torso (broad shoulders, V-taper waist, hips)
+    smoothClosed(
+        60f to 72f, 100f to 68f, 140f to 72f,
+        158f to 88f, 152f to 116f, 140f to 132f,
+        135f to 176f, 138f to 212f, 134f to 234f,
+        100f to 244f,
+        66f to 234f, 62f to 212f, 65f to 176f,
+        60f to 132f, 48f to 116f, 42f to 88f
+    ),
+    // Left arm
+    smoothClosed(
+        48f to 80f, 58f to 108f, 50f to 150f, 43f to 176f,
+        34f to 218f, 22f to 220f, 20f to 206f, 28f to 164f,
+        32f to 122f, 36f to 94f
+    ),
+    // Right arm
+    smoothClosed(
+        152f to 80f, 142f to 108f, 150f to 150f, 157f to 176f,
+        166f to 218f, 178f to 220f, 180f to 206f, 172f to 164f,
+        168f to 122f, 164f to 94f
+    ),
+    // Left leg
+    smoothClosed(
+        64f to 226f, 96f to 232f, 96f to 274f, 92f to 318f,
+        92f to 356f, 87f to 402f, 71f to 404f, 66f to 362f,
+        61f to 322f, 56f to 270f
+    ),
+    // Right leg
+    smoothClosed(
+        136f to 226f, 104f to 232f, 104f to 274f, 108f to 318f,
+        108f to 356f, 113f to 402f, 129f to 404f, 134f to 362f,
+        139f to 322f, 144f to 270f
+    )
 )
 
 private fun buildFrontMuscles(): List<MuscleRegionShape> = buildList {
-    // Pectorals
-    addAll(bothSides("chest", listOf(66f to 82f, 98f to 86f, 97f to 120f, 68f to 118f, 60f to 98f)))
+    // Rounded Side Delts
+    addAll(bothSides("side_delts", listOf(42f to 82f, 52f to 74f, 54f to 98f, 44f to 112f, 36f to 102f)))
     // Front Delts
-    addAll(bothSides("front_delts", listOf(52f to 76f, 66f to 82f, 61f to 106f, 48f to 100f)))
-    // Side Delts
-    addAll(bothSides("side_delts", listOf(42f to 82f, 52f to 76f, 48f to 106f, 38f to 102f)))
-    // Biceps
-    addAll(bothSides("biceps", listOf(44f to 114f, 57f to 118f, 49f to 160f, 36f to 156f)))
+    addAll(bothSides("front_delts", listOf(52f to 74f, 65f to 80f, 64f to 102f, 54f to 110f, 49f to 94f)))
+    // Sculpted Pecs (clean sternum cleft)
+    addAll(bothSides("chest", listOf(66f to 82f, 86f to 82f, 98f to 88f, 98f to 114f, 84f to 122f, 64f to 116f, 60f to 98f)))
+    // Biceps (curved peak)
+    addAll(bothSides("biceps", listOf(42f to 116f, 54f to 116f, 52f to 144f, 45f to 162f, 35f to 156f, 35f to 132f)))
     // Forearms
-    addAll(bothSides("forearms", listOf(34f to 164f, 46f to 166f, 35f to 212f, 24f to 208f)))
-    // Abs (upper + lower cohesive block)
-    add(MuscleRegionShape("abs", poly(76f to 124f, 124f to 124f, 120f to 198f, 100f to 208f, 80f to 198f)))
-    // Quads
-    addAll(bothSides("quads", listOf(62f to 228f, 96f to 234f, 92f to 312f, 67f to 312f, 60f to 260f)))
-    // Calves (front tibia/calf hint)
-    addAll(bothSides("calves", listOf(66f to 326f, 90f to 326f, 86f to 386f, 71f to 386f)))
+    addAll(bothSides("forearms", listOf(33f to 164f, 44f to 166f, 39f to 194f, 32f to 214f, 23f to 212f, 25f to 188f)))
+    // Abs (tapered athletic midsection)
+    add(MuscleRegionShape("abs", smoothClosed(80f to 126f, 120f to 126f, 122f to 162f, 114f to 198f, 100f to 214f, 86f to 198f, 78f to 162f)))
+    // Quads (contoured teardrop sweep)
+    addAll(bothSides("quads", listOf(63f to 232f, 82f to 234f, 95f to 244f, 93f to 286f, 88f to 312f, 72f to 314f, 62f to 292f, 58f to 260f)))
+    // Front calves hint
+    addAll(bothSides("calves", listOf(66f to 326f, 89f to 326f, 91f to 354f, 85f to 386f, 72f to 386f, 66f to 354f)))
 }
 
 private fun buildBackMuscles(): List<MuscleRegionShape> = buildList {
-    // Traps
-    add(MuscleRegionShape("traps", poly(84f to 62f, 116f to 62f, 134f to 84f, 100f to 116f, 66f to 84f)))
+    // Traps (diamond upper back)
+    add(MuscleRegionShape("traps", smoothClosed(88f to 62f, 112f to 62f, 132f to 80f, 118f to 104f, 100f to 122f, 82f to 104f, 68f to 80f)))
     // Rear Delts
-    addAll(bothSides("rear_delts", listOf(44f to 78f, 64f to 82f, 59f to 108f, 40f to 102f)))
-    // Lats
-    addAll(bothSides("lats", listOf(61f to 112f, 86f to 126f, 82f to 176f, 67f to 170f, 58f to 132f)))
-    // Mid back
-    add(MuscleRegionShape("mid_back", poly(82f to 106f, 118f to 106f, 115f to 156f, 85f to 156f)))
-    // Lower back
-    add(MuscleRegionShape("lower_back", poly(80f to 160f, 120f to 160f, 118f to 196f, 82f to 196f)))
-    // Triceps
-    addAll(bothSides("triceps", listOf(41f to 112f, 56f to 118f, 48f to 162f, 34f to 156f)))
+    addAll(bothSides("rear_delts", listOf(42f to 82f, 56f to 74f, 68f to 84f, 60f to 108f, 44f to 108f, 38f to 96f)))
+    // Lats (V-taper wing sweep)
+    addAll(bothSides("lats", listOf(60f to 112f, 80f to 122f, 86f to 156f, 80f to 180f, 66f to 168f, 58f to 136f)))
+    // Mid Back (rhomboids)
+    add(MuscleRegionShape("mid_back", smoothClosed(82f to 112f, 100f to 108f, 118f to 112f, 115f to 154f, 100f to 158f, 85f to 154f)))
+    // Lower Back (erectors)
+    add(MuscleRegionShape("lower_back", smoothClosed(83f to 158f, 117f to 158f, 118f to 192f, 100f to 200f, 82f to 192f)))
+    // Triceps (horseshoe curve)
+    addAll(bothSides("triceps", listOf(40f to 114f, 53f to 116f, 51f to 148f, 44f to 164f, 33f to 158f, 33f to 132f)))
     // Forearms (back)
-    addAll(bothSides("forearms", listOf(33f to 166f, 45f to 168f, 34f to 212f, 23f to 208f)))
-    // Glutes
-    addAll(bothSides("glutes", listOf(63f to 200f, 99f to 200f, 98f to 242f, 62f to 238f)))
+    addAll(bothSides("forearms", listOf(32f to 166f, 43f to 168f, 38f to 194f, 31f to 214f, 22f to 212f, 24f to 188f)))
+    // Glutes (rounded sculpted)
+    addAll(bothSides("glutes", listOf(66f to 198f, 99f to 200f, 99f to 238f, 84f to 246f, 62f to 236f, 60f to 214f)))
     // Hamstrings
-    addAll(bothSides("hamstrings", listOf(64f to 244f, 96f to 244f, 92f to 312f, 68f to 312f)))
-    // Calves
-    addAll(bothSides("calves", listOf(66f to 322f, 92f to 322f, 87f to 386f, 70f to 386f)))
+    addAll(bothSides("hamstrings", listOf(64f to 246f, 94f to 246f, 93f to 284f, 88f to 312f, 70f to 312f, 62f to 284f)))
+    // Calves (gastrocnemius diamond)
+    addAll(bothSides("calves", listOf(66f to 322f, 90f to 322f, 92f to 350f, 84f to 386f, 72f to 386f, 65f to 350f)))
 }
 
 fun muscleIntensityColor(intensity: MuscleIntensity): Color = when (intensity) {
@@ -168,7 +210,7 @@ fun MuscleHeatmap(
                 selectedMuscleId = selectedMuscleId,
                 highlightedMuscleIds = highlightedMuscleIds,
                 onMuscleClick = onMuscleClick,
-                modifier = Modifier.fillMaxWidth(0.58f).aspectRatio(VIEW_W / VIEW_H)
+                modifier = Modifier.fillMaxWidth(0.54f).aspectRatio(VIEW_W / VIEW_H)
             )
             BodyViewMode.BACK -> SingleBodyCanvas(
                 label = "СЗАДИ",
@@ -178,7 +220,7 @@ fun MuscleHeatmap(
                 selectedMuscleId = selectedMuscleId,
                 highlightedMuscleIds = highlightedMuscleIds,
                 onMuscleClick = onMuscleClick,
-                modifier = Modifier.fillMaxWidth(0.58f).aspectRatio(VIEW_W / VIEW_H)
+                modifier = Modifier.fillMaxWidth(0.54f).aspectRatio(VIEW_W / VIEW_H)
             )
             BodyViewMode.BOTH -> Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -209,8 +251,8 @@ fun MuscleHeatmap(
 
         if (showLegend) {
             Row(
-                modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LegendDot(KiloColors.Crimson, "Сильно")
@@ -242,9 +284,17 @@ private fun SingleBodyCanvas(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = label, color = KiloColors.TextMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
+        Text(
+            text = label,
+            color = KiloColors.TextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(bottom = 2.dp)
+        )
         Canvas(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxSize()
                 .then(
                     if (onMuscleClick != null) {
@@ -255,7 +305,6 @@ private fun SingleBodyCanvas(
                                 val dy = (size.height - VIEW_H * scale) / 2f
                                 val vx = ((offset.x - dx) / scale).toInt()
                                 val vy = ((offset.y - dy) / scale).toInt()
-                                // Prefer exact region hit; fall back to nearest centroid within small radius
                                 val hit = shapes.lastOrNull { it.region.contains(vx, vy) }
                                 if (hit != null) {
                                     onMuscleClick(hit.muscleId)
@@ -271,11 +320,15 @@ private fun SingleBodyCanvas(
 
             translate(left = dx, top = dy) {
                 scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
-                    // Silhouette base
+                    // Body silhouette
                     for (p in silhouette) {
                         val cp = p.asComposePath()
                         drawPath(cp, color = KiloColors.BodySilhouette)
-                        drawPath(cp, color = KiloColors.MuscleOutline.copy(alpha = 0.45f), style = Stroke(width = 1.6f))
+                        drawPath(
+                            cp,
+                            color = KiloColors.MuscleOutline.copy(alpha = 0.5f),
+                            style = Stroke(width = 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
                     }
                     // Muscle regions
                     for (shape in shapes) {
@@ -284,14 +337,18 @@ private fun SingleBodyCanvas(
                         val intensity = intensities[shape.muscleId] ?: MuscleIntensity.NONE
                         val baseColor = muscleIntensityColor(intensity)
                         val fillColor = when {
-                            isSelected && intensity == MuscleIntensity.NONE -> KiloColors.Crimson.copy(alpha = 0.45f)
+                            isSelected && intensity == MuscleIntensity.NONE -> KiloColors.Crimson.copy(alpha = 0.42f)
                             else -> baseColor
                         }
                         drawPath(cp, color = fillColor)
                         drawPath(
                             cp,
-                            color = if (isSelected) Color.White else KiloColors.AmoledBlack.copy(alpha = 0.85f),
-                            style = Stroke(width = if (isSelected) 2.4f else 1.2f)
+                            color = if (isSelected) Color.White else KiloColors.AmoledBlack.copy(alpha = 0.72f),
+                            style = Stroke(
+                                width = if (isSelected) 2.2f else 1.1f,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
                     }
                 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,7 +58,6 @@ fun SettingsScreen(
     onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val model by graph.prefs.geminiModel.collectAsState()
     val hasKey by graph.prefs.hasApiKey.collectAsState()
     val profile by graph.prefs.profile.collectAsState()
     val reminders by graph.prefs.reminders.collectAsState()
@@ -114,18 +114,18 @@ fun SettingsScreen(
             Text("Профиль и настройки", style = MaterialTheme.typography.headlineMedium)
         }
 
-        // Gemini BYOK
+        // Gemini BYOK (auto-cascade — no confusing model names)
         item {
-            SectionCard("Gemini API (BYOK)") {
+            SectionCard("ИИ-тренер (Gemini)") {
                 Text(
-                    if (hasKey) "Статус: ключ сохранён и зашифрован (Android Keystore)" else "Статус: ключ не задан",
+                    if (hasKey) "Подключён • автоподбор лучшей модели" else "Ключ не задан",
                     fontSize = 12.sp,
                     color = if (hasKey) KiloColors.Mint else KiloColors.Amber
                 )
                 OutlinedTextField(
                     value = apiKeyDraft,
                     onValueChange = { apiKeyDraft = it },
-                    label = { Text("Вставьте новый API-ключ Gemini") },
+                    label = { Text("API-ключ из Google AI Studio") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -138,25 +138,24 @@ fun SettingsScreen(
                             apiKeyDraft = ""
                             onToast("API-ключ зашифрован и сохранён")
                         }
-                    ) { Text("Сохранить ключ") }
+                    ) { Text("Сохранить") }
                     OutlinedButton(
                         enabled = hasKey && !testingKey,
                         onClick = {
                             testingKey = true
                             scope.launch {
-                                val res = graph.gemini.testApiKey(graph.prefs.getApiKey(), model)
+                                val res = graph.gemini.testApiKey(graph.prefs.getApiKey())
                                 testingKey = false
                                 res.onSuccess { onToast(it) }.onFailure { onToast(it.localizedMessage ?: "Ошибка") }
                             }
                         }
                     ) { Text(if (testingKey) "Проверка..." else "Проверить") }
                 }
-                Text("Модель:", fontSize = 12.sp, color = KiloColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SecurePrefs.AVAILABLE_MODELS.forEach { m ->
-                        FilterChip(selected = model == m, onClick = { graph.prefs.setGeminiModel(m) }, label = { Text(m, fontSize = 11.sp) })
-                    }
-                }
+                Text(
+                    "Приложение само выбирает лучшую доступную бесплатную модель и при лимите переключается на более лёгкую.",
+                    fontSize = 11.sp,
+                    color = KiloColors.TextMuted
+                )
             }
         }
 

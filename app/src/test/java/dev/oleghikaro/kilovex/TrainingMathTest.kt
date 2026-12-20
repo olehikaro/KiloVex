@@ -3,6 +3,7 @@ package dev.oleghikaro.kilovex
 import dev.oleghikaro.kilovex.ai.AiExerciseProposal
 import dev.oleghikaro.kilovex.ai.AiTemplateProposal
 import dev.oleghikaro.kilovex.ai.ContextBuilder
+import dev.oleghikaro.kilovex.ai.GeminiClient
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
 import dev.oleghikaro.kilovex.data.UserProfile
@@ -123,5 +124,27 @@ class TrainingMathTest {
         assertNotNull(parsed)
         assertEquals("Спина 45 мин", parsed!!.name)
         assertEquals(1, parsed.exercises.size)
+    }
+
+    @Test
+    fun rankModels_prioritizesNewestFreeModelsAndFiltersNonChat() {
+        val raw = listOf(
+            "models/text-embedding-004",
+            "models/imagen-3.0-generate-002",
+            "models/gemini-2.5-flash",
+            "models/gemini-3.8-flash",
+            "models/gemini-3.1-pro",
+            "models/gemini-2.5-flash-tts",
+            "models/gemini-3.5-flash-lite",
+            "models/gemma-3-27b-it",
+            "models/gemini-4-hydrogen"
+        )
+        val ranked = GeminiClient.rankModels(raw)
+        assertEquals("gemini-3.8-flash", ranked.first())
+        assertTrue(ranked.indexOf("gemini-3.8-flash") < ranked.indexOf("gemini-3.1-pro"))
+        assertTrue(ranked.indexOf("gemini-3.1-pro") < ranked.indexOf("gemini-4-hydrogen"))
+        assertTrue(ranked.indexOf("gemini-4-hydrogen") < ranked.indexOf("gemini-3.5-flash-lite"))
+        assertTrue(ranked.indexOf("gemini-3.5-flash-lite") < ranked.indexOf("gemini-2.5-flash"))
+        assertFalse(ranked.any { it.contains("embedding") || it.contains("imagen") || it.contains("tts") || it.contains("gemma") })
     }
 }

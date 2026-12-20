@@ -27,9 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -129,26 +129,40 @@ fun AtlasScreen(graph: AppGraph) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column {
-                        Text("Карта мышц и база", style = MaterialTheme.typography.titleLarge)
-                        Text("Нажми на мышцу для фильтра", style = MaterialTheme.typography.bodyMedium)
+                        Text("Атлас мышц", style = MaterialTheme.typography.headlineMedium)
+                        Text("Нажми на группу мышц для фильтра", style = MaterialTheme.typography.bodyMedium)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = heatmapMode == "WEEK",
-                            onClick = { heatmapMode = "WEEK" },
-                            label = { Text("7 дней", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = heatmapMode == "LAST",
-                            onClick = { heatmapMode = "LAST" },
-                            label = { Text("Крайняя", fontSize = 11.sp) }
-                        )
+                    // Clean full-width segmented toggle (never clips on narrow screens)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KiloColors.Card)
+                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        listOf("WEEK" to "За 7 дней", "LAST" to "Крайняя тренировка").forEach { (key, label) ->
+                            val selected = heatmapMode == key
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) KiloColors.CardElevated else Color.Transparent)
+                                    .clickable { heatmapMode = key }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) KiloColors.TextPrimary else KiloColors.TextMuted
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -157,16 +171,16 @@ fun AtlasScreen(graph: AppGraph) {
                 Surface(
                     color = KiloColors.Card,
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Border, RoundedCornerShape(18.dp))
+                    modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(18.dp))
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
                         MuscleHeatmap(
                             intensities = intensities,
                             selectedMuscleId = selectedMuscleId,
                             onMuscleClick = { id ->
                                 selectedMuscleId = if (selectedMuscleId == id) null else id
                             },
-                            modifier = Modifier.fillMaxWidth().height(300.dp)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -416,7 +430,7 @@ private fun ExerciseDetailSheet(
                         }
                     }
                 ) {
-                    Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("YouTube")
                 }

@@ -5,11 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     WORKOUT("workout", "Треня", Icons.Default.FitnessCenter),
     ATLAS("atlas", "Атлас", Icons.Default.AccessibilityNew),
-    STATS("stats", "Прогресс", Icons.Default.ShowChart),
+    STATS("stats", "Прогресс", Icons.AutoMirrored.Filled.ShowChart),
     COACH("coach", "Тренер", Icons.Default.AutoAwesome),
     SETTINGS("settings", "Профиль", Icons.Default.Person)
 }
