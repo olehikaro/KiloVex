@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BodyMetricEntity::class,
         ChatMessageEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KiloVexDatabase : RoomDatabase() {
@@ -85,6 +85,13 @@ abstract class KiloVexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workout_templates ADD COLUMN programName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE workout_templates ADD COLUMN dayOrder INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: KiloVexDatabase? = null
 
@@ -95,7 +102,7 @@ abstract class KiloVexDatabase : RoomDatabase() {
                     KiloVexDatabase::class.java,
                     "kilovex.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

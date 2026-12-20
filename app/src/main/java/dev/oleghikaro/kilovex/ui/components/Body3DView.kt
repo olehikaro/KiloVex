@@ -60,6 +60,7 @@ fun Body3DView(
     selectedGroupId: String?,
     isolateMode: Boolean,
     selectWholeGroup: Boolean = false,
+    allowParentVerticalScroll: Boolean = false,
     cameraCommand: Pair<String, Int>?, // (preset: "front"|"back"|"flip"|"reset", nonce)
     onMuscleTapped: (TappedMuscle3D) -> Unit,
     onMuscleCleared: () -> Unit,
@@ -71,6 +72,7 @@ fun Body3DView(
 
     val currentOnTapped by rememberUpdatedState(onMuscleTapped)
     val currentOnCleared by rememberUpdatedState(onMuscleCleared)
+    val currentAllowParentVScroll by rememberUpdatedState(allowParentVerticalScroll)
 
     val assetLoader = remember(context) {
         WebViewAssetLoader.Builder()
@@ -98,11 +100,33 @@ fun Body3DView(
                 mediaPlaybackRequiresUserGesture = false
             }
 
-            // Prevent parent ScrollView / LazyColumn from stealing 360° orbit drags
+            // Prevent parent ScrollView / LazyColumn from stealing 360° orbit drags.
+            // When allowParentVerticalScroll is true (e.g. inside WorkoutResultsScreen), let vertical swipes scroll the page!
+            var touchStartX = 0f
+            var touchStartY = 0f
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+                    MotionEvent.ACTION_DOWN -> {
+                        touchStartX = event.x
+                        touchStartY = event.y
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (currentAllowParentVScroll) {
+                            val dx = kotlin.math.abs(event.x - touchStartX)
+                            val dy = kotlin.math.abs(event.y - touchStartY)
+                            if (dy > dx && dy > 12f) {
+                                v.parent?.requestDisallowInterceptTouchEvent(false)
+                            } else {
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                        } else {
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
                 }
                 false
             }

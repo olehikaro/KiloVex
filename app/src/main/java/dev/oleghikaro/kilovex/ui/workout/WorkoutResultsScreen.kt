@@ -360,6 +360,7 @@ fun WorkoutResultsScreen(
                                 selectedGroupId = null,
                                 isolateMode = false,
                                 selectWholeGroup = false,
+                                allowParentVerticalScroll = true,
                                 cameraCommand = cameraCmd,
                                 onMuscleTapped = {},
                                 onMuscleCleared = {},

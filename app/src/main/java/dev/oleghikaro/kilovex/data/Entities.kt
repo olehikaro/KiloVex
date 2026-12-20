@@ -58,7 +58,9 @@ data class ExerciseMuscleCrossRef(
 data class WorkoutTemplateEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val description: String = ""
+    val description: String = "",
+    val programName: String = "",
+    val dayOrder: Int = 0
 )
 
 @Entity(

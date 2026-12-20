@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,14 +44,11 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,12 +61,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +99,7 @@ import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.service.RestTimerBus
 import dev.oleghikaro.kilovex.ui.components.Body3DView
+import dev.oleghikaro.kilovex.ui.components.CategorizedExercisePicker
 import dev.oleghikaro.kilovex.ui.components.ChartPoint
 import dev.oleghikaro.kilovex.ui.components.ExerciseDetailSheet
 import dev.oleghikaro.kilovex.ui.components.ExerciseThumb
@@ -144,12 +145,17 @@ fun WorkoutScreen(
     val exById = remember(exercises) { exercises.associateBy { it.id } }
 
     var showExercisePicker by remember { mutableStateOf(false) }
-    var editingTemplate by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
-    var showCreateTemplate by remember { mutableStateOf(false) }
+    var showPreWorkout by remember { mutableStateOf(false) }
+    var preWorkoutInitialTemplateId by remember { mutableStateOf<Long?>(null) }
+    var programBuilderTarget by remember { mutableStateOf<ProgramBuilderTarget?>(null) }
     var finishResults by remember { mutableStateOf<WorkoutResultsData?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var editingSetPair by remember { mutableStateOf<Pair<ExerciseEntity, WorkoutSetEntity>?>(null) }
     var activeDetailExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+
+    val recommendedTemplateId = remember(templates, completedSessions) {
+        TrainingMath.pickNextTemplateId(templates, completedSessions.firstOrNull()?.templateId)
+    }
 
     val session = activeSession
     if (finishResults != null) {
@@ -164,6 +170,123 @@ fun WorkoutScreen(
         return
     }
 
+    if (session == null && programBuilderTarget != null) {
+        ProgramBuilderScreen(
+            target = programBuilderTarget!!,
+            templates = templates,
+            allTemplateItems = allTemplateItems,
+            exercises = exercises,
+            muscleLinks = muscleLinks,
+            defaultRestSec = defaultRestSec,
+            onBack = { programBuilderTarget = null },
+            onSave = { progName, deletedIds, days ->
+                programBuilderTarget = null
+                scope.launch {
+                    val payload = days.mapIndexed { dayIdx, d ->
+                        val tpl = WorkoutTemplateEntity(
+                            id = d.existingTemplateId ?: 0L,
+                            name = d.name.trim(),
+                            description = d.description.trim(),
+                            programName = progName,
+                            dayOrder = dayIdx
+                        )
+                        val items = d.exercises.mapIndexed { idx, ex ->
+                            TemplateExerciseEntity(
+                                templateId = tpl.id,
+                                exerciseId = ex.exerciseId,
+                                sortOrder = idx,
+                                targetSets = ex.targetSets,
+                                targetRepsMin = ex.targetRepsMin,
+                                targetRepsMax = ex.targetRepsMax,
+                                restSeconds = ex.restSeconds
+                            )
+                        }
+                        tpl to items
+                    }
+                    graph.db.templateDao().saveProgramDays(deletedIds, payload)
+                    onToast(if (days.size >= 2) "Программа сохранена (${days.size} дн.)" else "План сохранён")
+                }
+            }
+        )
+        return
+    }
+
+    if (session == null && showPreWorkout) {
+        PreWorkoutScreen(
+            templates = templates,
+            allTemplateItems = allTemplateItems,
+            exercises = exercises,
+            muscleLinks = muscleLinks,
+            recommendedTemplateId = recommendedTemplateId,
+            initialTemplateId = preWorkoutInitialTemplateId,
+            defaultRestSec = defaultRestSec,
+            onBack = { showPreWorkout = false },
+            onCreateProgram = { programBuilderTarget = ProgramBuilderTarget.New },
+            onEditTemplate = { tpl ->
+                programBuilderTarget = if (tpl.programName.isNotBlank()) {
+                    ProgramBuilderTarget.EditProgram(tpl.programName)
+                } else {
+                    ProgramBuilderTarget.EditSingle(tpl)
+                }
+            },
+            onStartWorkout = { title, templateId, plannedList, saveChangesToTemplate ->
+                showPreWorkout = false
+                scope.launch {
+                    if (saveChangesToTemplate && templateId != null) {
+                        val existingTpl = templates.firstOrNull { it.id == templateId }
+                        if (existingTpl != null) {
+                            val updatedItems = plannedList.mapIndexed { idx, p ->
+                                TemplateExerciseEntity(
+                                    templateId = existingTpl.id,
+                                    exerciseId = p.exerciseId,
+                                    sortOrder = idx,
+                                    targetSets = p.targetSets,
+                                    targetRepsMin = p.targetRepsMin,
+                                    targetRepsMax = p.targetRepsMax,
+                                    restSeconds = p.restSeconds
+                                )
+                            }
+                            graph.db.templateDao().saveTemplateWithExercises(existingTpl, updatedItems)
+                        }
+                    }
+
+                    val sId = graph.db.workoutDao().insertSession(
+                        WorkoutSessionEntity(
+                            templateId = templateId,
+                            title = title,
+                            startedAt = System.currentTimeMillis(),
+                            isActive = true
+                        )
+                    )
+                    val setsToInsert = mutableListOf<WorkoutSetEntity>()
+                    for (item in plannedList) {
+                        val prev = graph.db.workoutDao().getPreviousCompletedSets(item.exerciseId)
+                        val fallback = if (prev.isEmpty()) graph.db.workoutDao().getLastNonZeroSetForExercise(item.exerciseId) else null
+                        val ex = exById[item.exerciseId]
+                        val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
+                        for (n in 1..item.targetSets) {
+                            val hint = prev.getOrNull(n - 1) ?: prev.lastOrNull() ?: fallback
+                            setsToInsert.add(
+                                WorkoutSetEntity(
+                                    sessionId = sId,
+                                    exerciseId = item.exerciseId,
+                                    setNumber = n,
+                                    weightKg = TrainingMath.sanitizeWeight(hint?.weightKg ?: 0.0, maxKg),
+                                    reps = TrainingMath.sanitizeReps(hint?.reps ?: item.targetRepsMin),
+                                    setType = "N",
+                                    isCompleted = false,
+                                    restSeconds = item.restSeconds
+                                )
+                            )
+                        }
+                    }
+                    if (setsToInsert.isNotEmpty()) graph.db.workoutDao().insertSets(setsToInsert)
+                }
+            }
+        )
+        return
+    }
+
     if (session == null) {
         IdleWorkoutView(
             templates = templates,
@@ -172,64 +295,23 @@ fun WorkoutScreen(
             allSets = allSetsGlobal,
             exercises = exercises,
             muscleLinks = muscleLinks,
-            onQuickStart = {
-                scope.launch {
-                    graph.db.workoutDao().insertSession(
-                        WorkoutSessionEntity(
-                            title = "Свободная тренировка",
-                            startedAt = System.currentTimeMillis(),
-                            isActive = true
-                        )
-                    )
-                }
-            },
-            onStartTemplate = { tpl ->
-                scope.launch {
-                    val items = graph.db.templateDao().getExercisesForTemplate(tpl.id)
-                    val sId = graph.db.workoutDao().insertSession(
-                        WorkoutSessionEntity(
-                            templateId = tpl.id,
-                            title = tpl.name,
-                            startedAt = System.currentTimeMillis(),
-                            isActive = true
-                        )
-                    )
-                    val sets = mutableListOf<WorkoutSetEntity>()
-                    for (item in items) {
-                        val prev = graph.db.workoutDao().getPreviousCompletedSets(item.exerciseId)
-                        val fallback = if (prev.isEmpty()) graph.db.workoutDao().getLastNonZeroSetForExercise(item.exerciseId) else null
-                        val ex = exById[item.exerciseId]
-                        val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
-                        for (n in 1..item.targetSets) {
-                            val hint = prev.getOrNull(n - 1) ?: prev.lastOrNull() ?: fallback
-                            sets.add(
-                                WorkoutSetEntity(
-                                    sessionId = sId,
-                                    exerciseId = item.exerciseId,
-                                    setNumber = n,
-                                    weightKg = TrainingMath.sanitizeWeight(hint?.weightKg ?: 0.0, maxKg),
-                                    reps = TrainingMath.sanitizeReps(hint?.reps ?: item.targetRepsMin),
-                                    setType = "N",
-                                    supersetGroup = item.supersetGroup,
-                                    isCompleted = false,
-                                    restSeconds = item.restSeconds
-                                )
-                            )
-                        }
-                    }
-                    if (sets.isNotEmpty()) graph.db.workoutDao().insertSets(sets)
-                }
+            recommendedTemplateId = recommendedTemplateId,
+            onOpenPreWorkout = { tplId ->
+                preWorkoutInitialTemplateId = tplId
+                showPreWorkout = true
             },
             onEditTemplate = { tpl ->
-                editingTemplate = tpl
-                showCreateTemplate = true
+                programBuilderTarget = if (tpl.programName.isNotBlank()) {
+                    ProgramBuilderTarget.EditProgram(tpl.programName)
+                } else {
+                    ProgramBuilderTarget.EditSingle(tpl)
+                }
             },
             onDeleteTemplate = { tpl ->
                 scope.launch { graph.db.templateDao().deleteTemplate(tpl) }
             },
             onNewTemplate = {
-                editingTemplate = null
-                showCreateTemplate = true
+                programBuilderTarget = ProgramBuilderTarget.New
             },
             onSaveExerciseNote = { exId, note ->
                 scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
@@ -240,9 +322,15 @@ fun WorkoutScreen(
         val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
         val prevSetsCache = remember(session.id) { mutableStateMapOf<Long, List<WorkoutSetEntity>>() }
 
-        val groupedExerciseIds = remember(sets) {
+        val rawExerciseIds = remember(sets) {
             sets.map { it.exerciseId }.distinct()
         }
+        val exerciseOrder = remember(session.id) { mutableStateListOf<Long>() }
+        LaunchedEffect(rawExerciseIds) {
+            exerciseOrder.removeAll { it !in rawExerciseIds }
+            rawExerciseIds.forEach { if (it !in exerciseOrder) exerciseOrder.add(it) }
+        }
+        val groupedExerciseIds = exerciseOrder.toList()
 
         LaunchedEffect(groupedExerciseIds) {
             for (exId in groupedExerciseIds) {
@@ -331,7 +419,7 @@ fun WorkoutScreen(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (timerState.isRunning) 96.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(groupedExerciseIds, key = { it }) { exId ->
+                    itemsIndexed(groupedExerciseIds, key = { _, id -> id }) { idx, exId ->
                         val ex = exById[exId]
                         val exSets = sets.filter { it.exerciseId == exId }
                         val prevSets = prevSetsCache[exId].orEmpty()
@@ -343,6 +431,22 @@ fun WorkoutScreen(
                             prevSets = prevSets,
                             supersetGroup = ssGroup,
                             useLbs = useLbs,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < groupedExerciseIds.lastIndex,
+                            onMoveUp = {
+                                if (idx > 0 && idx < exerciseOrder.size) {
+                                    val tmp = exerciseOrder[idx - 1]
+                                    exerciseOrder[idx - 1] = exerciseOrder[idx]
+                                    exerciseOrder[idx] = tmp
+                                }
+                            },
+                            onMoveDown = {
+                                if (idx >= 0 && idx < exerciseOrder.lastIndex) {
+                                    val tmp = exerciseOrder[idx + 1]
+                                    exerciseOrder[idx + 1] = exerciseOrder[idx]
+                                    exerciseOrder[idx] = tmp
+                                }
+                            },
                             onOpenDetail = {
                                 if (ex != null) activeDetailExercise = ex
                             },
@@ -481,13 +585,18 @@ fun WorkoutScreen(
     }
 
     if (showExercisePicker && session != null) {
+        val pickerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showExercisePicker = false },
+            sheetState = pickerSheetState,
             containerColor = KiloColors.Surface
         ) {
-            ExercisePickerSheetContent(
+            CategorizedExercisePicker(
                 exercises = exercises,
-                onPick = { ex ->
+                muscleLinks = muscleLinks,
+                multiSelect = false,
+                title = "Добавить упражнение",
+                onPickSingle = { ex ->
                     showExercisePicker = false
                     scope.launch {
                         val prev = graph.db.workoutDao().getPreviousCompletedSets(ex.id)
@@ -514,8 +623,10 @@ fun WorkoutScreen(
     }
 
     editingSetPair?.let { (ex, ws) ->
+        val setSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { editingSetPair = null },
+            sheetState = setSheetState,
             containerColor = KiloColors.Surface
         ) {
             SetEditorSheetContent(
@@ -573,47 +684,6 @@ fun WorkoutScreen(
         }
     }
 
-    if (showCreateTemplate) {
-        val tplToEdit = editingTemplate
-        val initialPicked = remember(tplToEdit?.id, allTemplateItems) {
-            if (tplToEdit == null) emptyList()
-            else allTemplateItems.filter { it.templateId == tplToEdit.id }.sortedBy { it.sortOrder }.map { it.exerciseId }
-        }
-        CreateTemplateDialog(
-            exercises = exercises,
-            initialName = tplToEdit?.name.orEmpty(),
-            initialDesc = tplToEdit?.description.orEmpty(),
-            initialPickedIds = initialPicked,
-            isEditing = tplToEdit != null,
-            onDismiss = {
-                showCreateTemplate = false
-                editingTemplate = null
-            },
-            onSave = { name, desc, pickedIds ->
-                showCreateTemplate = false
-                val target = editingTemplate
-                editingTemplate = null
-                scope.launch {
-                    val items = pickedIds.mapIndexed { idx, exId ->
-                        TemplateExerciseEntity(
-                            templateId = target?.id ?: 0L,
-                            exerciseId = exId,
-                            sortOrder = idx,
-                            targetSets = 3,
-                            targetRepsMin = 8,
-                            targetRepsMax = 12,
-                            restSeconds = defaultRestSec
-                        )
-                    }
-                    graph.db.templateDao().saveTemplateWithExercises(
-                        WorkoutTemplateEntity(id = target?.id ?: 0L, name = name, description = desc),
-                        items
-                    )
-                }
-            }
-        )
-    }
-
     if (confirmDiscard && session != null) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
@@ -645,8 +715,8 @@ private fun IdleWorkoutView(
     allSets: List<WorkoutSetEntity>,
     exercises: List<ExerciseEntity>,
     muscleLinks: List<ExerciseMuscleCrossRef>,
-    onQuickStart: () -> Unit,
-    onStartTemplate: (WorkoutTemplateEntity) -> Unit,
+    recommendedTemplateId: Long?,
+    onOpenPreWorkout: (Long?) -> Unit,
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onDeleteTemplate: (WorkoutTemplateEntity) -> Unit,
     onNewTemplate: () -> Unit,
@@ -690,11 +760,8 @@ private fun IdleWorkoutView(
     }
     val loadedCount = remember(intensities) { intensities.count { it.value != MuscleIntensity.NONE } }
 
-    val nextTemplate = remember(templates, completedSessions) {
-        if (templates.isEmpty()) return@remember null
-        val lastTplId = completedSessions.firstOrNull()?.templateId
-        val lastIdx = templates.indexOfFirst { it.id == lastTplId }
-        if (lastIdx >= 0) templates[(lastIdx + 1) % templates.size] else templates.first()
+    val nextTemplate = remember(templates, recommendedTemplateId) {
+        templates.firstOrNull { it.id == recommendedTemplateId } ?: templates.firstOrNull()
     }
     val routineAccents = remember { listOf(KiloColors.Crimson, KiloColors.Sky, KiloColors.Mint, KiloColors.Ember) }
 
@@ -1046,7 +1113,7 @@ private fun IdleWorkoutView(
                 ) {
                     val hero = nextTemplate
                     Button(
-                        onClick = { if (hero != null) onStartTemplate(hero) else onQuickStart() },
+                        onClick = { onOpenPreWorkout(hero?.id) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -1071,6 +1138,13 @@ private fun IdleWorkoutView(
                                     color = Color.Black.copy(alpha = 0.62f),
                                     maxLines = 1
                                 )
+                            } else {
+                                Text(
+                                    "Выбрать план или упражнения",
+                                    fontSize = 10.sp,
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -1081,13 +1155,13 @@ private fun IdleWorkoutView(
                             .clip(RoundedCornerShape(16.dp))
                             .background(KiloColors.CardElevated)
                             .border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
-                            .clickable { if (hero != null) onQuickStart() else onNewTemplate() }
-                            .padding(horizontal = 16.dp),
+                            .clickable { onNewTemplate() }
+                            .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(if (hero != null) "Пустая" else "Программа", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Программа", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
                 }
@@ -1109,9 +1183,9 @@ private fun IdleWorkoutView(
                                 color = KiloColors.Card,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .width(156.dp)
+                                    .width(164.dp)
                                     .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
-                                    .clickable { onStartTemplate(tpl) }
+                                    .clickable { onOpenPreWorkout(tpl.id) }
                             ) {
                                 Column {
                                     Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(accent))
@@ -1144,8 +1218,8 @@ private fun IdleWorkoutView(
                                                     containerColor = KiloColors.CardElevated
                                                 ) {
                                                     DropdownMenuItem(
-                                                        text = { Text("Начать", color = KiloColors.TextPrimary) },
-                                                        onClick = { menuOpen = false; onStartTemplate(tpl) }
+                                                        text = { Text("Настроить и начать", color = KiloColors.TextPrimary) },
+                                                        onClick = { menuOpen = false; onOpenPreWorkout(tpl.id) }
                                                     )
                                                     DropdownMenuItem(
                                                         text = { Text("Редактировать", color = KiloColors.TextPrimary) },
@@ -1159,9 +1233,13 @@ private fun IdleWorkoutView(
                                                 }
                                             }
                                         }
-                                        val sub = tpl.name.substringAfter(" — ", tpl.description).trim()
+                                        val sub = if (tpl.programName.isNotBlank()) {
+                                            "${tpl.programName} · День ${tpl.dayOrder + 1}"
+                                        } else {
+                                            tpl.name.substringAfter(" — ", tpl.description).trim()
+                                        }
                                         if (sub.isNotBlank()) {
-                                            Text(sub, fontSize = 10.sp, color = KiloColors.TextSecondary, maxLines = 1)
+                                            Text(sub, fontSize = 10.sp, color = if (tpl.programName.isNotBlank()) Color(0xFF56D8F8) else KiloColors.TextSecondary, maxLines = 1)
                                         }
                                         Text(
                                             "${items.size} упр · ${items.sumOf { it.targetSets }} подх",
@@ -1303,6 +1381,10 @@ private fun ActiveExerciseCard(
     prevSets: List<WorkoutSetEntity>,
     supersetGroup: Int?,
     useLbs: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onOpenDetail: () -> Unit,
     onDeleteExercise: () -> Unit,
     onOpenSetEditor: (WorkoutSetEntity) -> Unit,
@@ -1371,6 +1453,18 @@ private fun ActiveExerciseCard(
                         onDismissRequest = { menuOpen = false },
                         containerColor = KiloColors.CardElevated
                     ) {
+                        if (canMoveUp) {
+                            DropdownMenuItem(
+                                text = { Text("Поднять выше", color = KiloColors.TextPrimary) },
+                                onClick = { menuOpen = false; onMoveUp() }
+                            )
+                        }
+                        if (canMoveDown) {
+                            DropdownMenuItem(
+                                text = { Text("Опустить ниже", color = KiloColors.TextPrimary) },
+                                onClick = { menuOpen = false; onMoveDown() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Техника и биомеханика", color = KiloColors.TextPrimary) },
                             onClick = { menuOpen = false; onOpenDetail() }
@@ -1588,124 +1682,4 @@ private fun SetRow(
             }
         }
     }
-}
-
-@Composable
-private fun ExercisePickerSheetContent(
-    exercises: List<ExerciseEntity>,
-    onPick: (ExerciseEntity) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(exercises, query) {
-        if (query.isBlank()) exercises else exercises.filter { it.name.contains(query, ignoreCase = true) }
-    }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        Text("Выбери упражнение", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            leadingIcon = { Icon(Icons.Default.Search, null, tint = KiloColors.TextMuted) },
-            placeholder = { Text("Поиск...") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-        )
-        LazyColumn(modifier = Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { ex ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(KiloColors.Card)
-                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
-                        .clickable { onPick(ex) }
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 48.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(ex.name, color = KiloColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        Text(
-                            buildString {
-                                append(ex.equipment)
-                                if (ex.resistanceProfile.isNotBlank()) append(" · ${ex.resistanceProfile}")
-                            },
-                            color = KiloColors.TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreateTemplateDialog(
-    exercises: List<ExerciseEntity>,
-    initialName: String = "",
-    initialDesc: String = "",
-    initialPickedIds: List<Long> = emptyList(),
-    isEditing: Boolean = false,
-    onDismiss: () -> Unit,
-    onSave: (String, String, List<Long>) -> Unit
-) {
-    var name by remember(initialName) { mutableStateOf(initialName) }
-    var desc by remember(initialDesc) { mutableStateOf(initialDesc) }
-    var query by remember { mutableStateOf("") }
-    var picked by remember(initialPickedIds) { mutableStateOf(initialPickedIds) }
-    val filtered = remember(exercises, query) {
-        if (query.isBlank()) exercises else exercises.filter { it.name.contains(query, ignoreCase = true) }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = KiloColors.Card,
-        title = { Text(if (isEditing) "Редактировать шаблон" else "Новый шаблон") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название (напр. Верх тела)") }, singleLine = true)
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Описание") }, singleLine = true)
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    leadingIcon = { Icon(Icons.Default.Search, null, tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp)) },
-                    placeholder = { Text("Поиск упражнения...", fontSize = 12.sp) },
-                    singleLine = true
-                )
-                Text("Упражнения (${picked.size}):", fontSize = 12.sp, color = KiloColors.TextSecondary)
-                LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(filtered, key = { it.id }) { ex ->
-                        val checked = ex.id in picked
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { picked = if (checked) picked - ex.id else picked + ex.id }
-                                .padding(vertical = 3.dp, horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { picked = if (checked) picked - ex.id else picked + ex.id },
-                                colors = CheckboxDefaults.colors(checkedColor = KiloColors.Crimson)
-                            )
-                            ExerciseThumb(ex.imageUrlsCsv, ex.name, size = 36.dp)
-                            Text(ex.name, fontSize = 12.sp, color = KiloColors.TextPrimary, maxLines = 2, modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank() && picked.isNotEmpty(),
-                onClick = { onSave(name.trim(), desc.trim(), picked) }
-            ) { Text("Сохранить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        }
-    )
 }

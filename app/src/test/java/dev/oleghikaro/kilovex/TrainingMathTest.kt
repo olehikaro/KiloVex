@@ -9,6 +9,7 @@ import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
 import dev.oleghikaro.kilovex.data.UserProfile
 import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
 import dev.oleghikaro.kilovex.data.WorkoutSetEntity
+import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import org.junit.Assert.assertEquals
@@ -173,5 +174,21 @@ class TrainingMathTest {
             WorkoutSetEntity(id = 3, sessionId = 1, exerciseId = 1, setNumber = 3, weightKg = 80.0, reps = 8, setType = "F", rir = 0, isCompleted = true)
         )
         assertEquals(89, TrainingMath.computeAvgEffortPercent(effSets))
+    }
+
+    @Test
+    fun pickNextTemplateId_rotatesDaysWithinProgramAndWraps() {
+        val tpls = listOf(
+            WorkoutTemplateEntity(id = 1, name = "Push", programName = "PPL", dayOrder = 0),
+            WorkoutTemplateEntity(id = 2, name = "Pull", programName = "PPL", dayOrder = 1),
+            WorkoutTemplateEntity(id = 3, name = "Legs", programName = "PPL", dayOrder = 2),
+            WorkoutTemplateEntity(id = 4, name = "Фулбоди", programName = "", dayOrder = 0)
+        )
+        assertEquals(1L, TrainingMath.pickNextTemplateId(tpls, null))
+        assertEquals(2L, TrainingMath.pickNextTemplateId(tpls, 1L))
+        assertEquals(3L, TrainingMath.pickNextTemplateId(tpls, 2L))
+        // Wraps strictly within the same program ("PPL") instead of jumping to standalone "Фулбоди"
+        assertEquals(1L, TrainingMath.pickNextTemplateId(tpls, 3L))
+        assertNull(TrainingMath.pickNextTemplateId(emptyList(), null))
     }
 }

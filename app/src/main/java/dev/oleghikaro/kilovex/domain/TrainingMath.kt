@@ -2,6 +2,7 @@ package dev.oleghikaro.kilovex.domain
 
 import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
 import dev.oleghikaro.kilovex.data.WorkoutSetEntity
+import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -236,5 +237,23 @@ object TrainingMath {
     fun extractYouTubeEmbedUrl(url: String): String? {
         val id = extractYouTubeVideoId(url) ?: return null
         return "https://www.youtube-nocookie.com/embed/$id?playsinline=1&rel=0&modestbranding=1"
+    }
+
+    fun pickNextTemplateId(
+        templates: List<WorkoutTemplateEntity>,
+        lastCompletedTemplateId: Long?
+    ): Long? {
+        if (templates.isEmpty()) return null
+        val last = lastCompletedTemplateId?.let { id -> templates.firstOrNull { it.id == id } }
+            ?: return templates.first().id
+        if (last.programName.isNotBlank()) {
+            val programDays = templates
+                .filter { it.programName == last.programName }
+                .sortedWith(compareBy({ it.dayOrder }, { it.id }))
+            val idx = programDays.indexOfFirst { it.id == last.id }
+            return programDays[(idx + 1) % programDays.size].id
+        }
+        val idx = templates.indexOfFirst { it.id == last.id }
+        return templates[(idx + 1) % templates.size].id
     }
 }

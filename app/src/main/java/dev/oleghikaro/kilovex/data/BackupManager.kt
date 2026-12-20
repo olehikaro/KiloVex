@@ -52,6 +52,8 @@ class BackupManager(
                             put("id", t.id)
                             put("name", t.name)
                             put("description", t.description)
+                            put("programName", t.programName)
+                            put("dayOrder", t.dayOrder)
                         })
                     }
                 })
@@ -197,7 +199,9 @@ class BackupManager(
                             WorkoutTemplateEntity(
                                 id = o.getLong("id"),
                                 name = o.getString("name"),
-                                description = o.optString("description", "")
+                                description = o.optString("description", ""),
+                                programName = o.optString("programName", ""),
+                                dayOrder = o.optInt("dayOrder", 0)
                             )
                         )
                     }

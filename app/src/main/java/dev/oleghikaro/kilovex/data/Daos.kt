@@ -95,10 +95,10 @@ interface ExerciseDao {
 
 @Dao
 interface TemplateDao {
-    @Query("SELECT * FROM workout_templates ORDER BY id ASC")
+    @Query("SELECT * FROM workout_templates ORDER BY programName ASC, dayOrder ASC, id ASC")
     fun observeTemplates(): Flow<List<WorkoutTemplateEntity>>
 
-    @Query("SELECT * FROM workout_templates ORDER BY id ASC")
+    @Query("SELECT * FROM workout_templates ORDER BY programName ASC, dayOrder ASC, id ASC")
     suspend fun getAllTemplates(): List<WorkoutTemplateEntity>
 
     @Query("SELECT * FROM template_exercises ORDER BY templateId, sortOrder ASC")
@@ -125,6 +125,9 @@ interface TemplateDao {
     @Query("DELETE FROM workout_templates WHERE name IN (:names)")
     suspend fun deleteByExactNames(names: List<String>)
 
+    @Query("DELETE FROM workout_templates WHERE id IN (:ids)")
+    suspend fun deleteTemplatesByIds(ids: List<Long>)
+
     @Transaction
     suspend fun saveTemplateWithExercises(
         template: WorkoutTemplateEntity,
@@ -134,6 +137,21 @@ interface TemplateDao {
         clearTemplateExercises(id)
         insertTemplateExercises(items.mapIndexed { idx, item -> item.copy(templateId = id, sortOrder = idx) })
         return id
+    }
+
+    @Transaction
+    suspend fun saveProgramDays(
+        existingIdsToDelete: List<Long>,
+        days: List<Pair<WorkoutTemplateEntity, List<TemplateExerciseEntity>>>
+    ) {
+        if (existingIdsToDelete.isNotEmpty()) {
+            deleteTemplatesByIds(existingIdsToDelete)
+        }
+        days.forEachIndexed { dayIdx, (tpl, items) ->
+            val id = insertTemplate(tpl.copy(dayOrder = dayIdx))
+            clearTemplateExercises(id)
+            insertTemplateExercises(items.mapIndexed { idx, item -> item.copy(templateId = id, sortOrder = idx) })
+        }
     }
 }
 
