@@ -86,7 +86,9 @@ import java.util.Locale
 @Composable
 fun StatsScreen(
     graph: AppGraph,
-    onAskAi: (String) -> Unit = {}
+    onAskAi: (String) -> Unit = {},
+    showCalendar: Boolean = true,
+    showTitle: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     val sessions by graph.db.workoutDao().observeCompletedSessions().collectAsState(initial = emptyList())
@@ -155,8 +157,10 @@ fun StatsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Text("Прогресс и аналитика", style = MaterialTheme.typography.headlineMedium)
+        if (showTitle) {
+            item {
+                Text("Прогресс и аналитика", style = MaterialTheme.typography.headlineMedium)
+            }
         }
 
         // KPI grid
@@ -169,8 +173,8 @@ fun StatsScreen(
             }
         }
 
-        // Calendar
-        item {
+        // Calendar (hidden when shown inside Body tab because Calendar is now Home)
+        if (showCalendar) item {
             Surface(
                 color = KiloColors.Card,
                 shape = RoundedCornerShape(16.dp),

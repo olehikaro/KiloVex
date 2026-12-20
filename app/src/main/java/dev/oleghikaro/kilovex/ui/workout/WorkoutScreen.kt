@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
@@ -293,13 +294,10 @@ fun WorkoutScreen(
     }
 
     if (session == null) {
-        IdleWorkoutView(
+        WorkoutCalendarHome(
             templates = templates,
             allTemplateItems = allTemplateItems,
             completedSessions = completedSessions,
-            allSets = allSetsGlobal,
-            exercises = exercises,
-            muscleLinks = muscleLinks,
             recommendedTemplateId = recommendedTemplateId,
             onOpenPreWorkout = { tplId ->
                 preWorkoutInitialTemplateId = tplId
@@ -318,14 +316,20 @@ fun WorkoutScreen(
             onNewTemplate = {
                 programBuilderTarget = ProgramBuilderTarget.New
             },
-            onSaveExerciseNote = { exId, note ->
-                scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
-            },
-            onAskAi = onAskAi
+            onOpenSessionResults = { s ->
+                val sSets = allSetsGlobal.filter { it.sessionId == s.id && it.isCompleted }
+                finishResults = WorkoutResultsData.fromSession(
+                    session = s,
+                    sets = sSets,
+                    exercisesById = exById,
+                    muscleLinks = muscleLinks
+                )
+            }
         )
     } else {
         val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
         val prevSetsCache = remember(session.id) { mutableStateMapOf<Long, List<WorkoutSetEntity>>() }
+        var focusedExerciseId by remember(session.id) { mutableStateOf<Long?>(null) }
 
         val rawExerciseIds = remember(sets) {
             sets.map { it.exerciseId }.distinct()
@@ -334,6 +338,9 @@ fun WorkoutScreen(
         LaunchedEffect(rawExerciseIds) {
             exerciseOrder.removeAll { it !in rawExerciseIds }
             rawExerciseIds.forEach { if (it !in exerciseOrder) exerciseOrder.add(it) }
+            if (focusedExerciseId != null && focusedExerciseId !in exerciseOrder) {
+                focusedExerciseId = null
+            }
         }
         val groupedExerciseIds = exerciseOrder.toList()
 
@@ -356,235 +363,225 @@ fun WorkoutScreen(
         val elapsedSec = ((nowMs - session.startedAt) / 1000L).coerceAtLeast(0L)
         val liveVolume = TrainingMath.computeSessionVolume(sets)
 
+        fun finishActiveWorkout() {
+            scope.launch {
+                val completed = sets.filter { it.isCompleted && (it.setType == "W" || it.reps > 0) }
+                if (completed.isEmpty()) {
+                    onToast("Отметь хотя бы один выполненный подход")
+                    return@launch
+                }
+                val vol = TrainingMath.computeSessionVolume(completed)
+                val dur = ((System.currentTimeMillis() - session.startedAt) / 1000L).coerceAtLeast(1L)
+                val finishedSession = session.copy(
+                    finishedAt = System.currentTimeMillis(),
+                    durationSeconds = dur,
+                    totalVolumeKg = vol,
+                    isActive = false
+                )
+                graph.db.workoutDao().updateSession(finishedSession)
+                RestTimerBus.skip(context)
+                finishResults = WorkoutResultsData.fromSession(
+                    session = finishedSession,
+                    sets = completed,
+                    exercisesById = exById,
+                    muscleLinks = muscleLinks
+                )
+            }
+        }
+
+        val currentFocusedId = focusedExerciseId
+        val focusedIdx = currentFocusedId?.let { groupedExerciseIds.indexOf(it) } ?: -1
+
         Box(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Header
                 Surface(color = KiloColors.Surface, tonalElevation = 4.dp) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(session.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(
-                                        TrainingMath.formatDuration(elapsedSec),
-                                        color = KiloColors.Crimson,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        "Тоннаж: ${TrainingMath.formatWeight(liveVolume)} кг",
-                                        color = KiloColors.TextSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-                            TextButton(onClick = { confirmDiscard = true }) {
-                                Icon(Icons.Default.Close, null, tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp))
-                            }
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        val completed = sets.filter { it.isCompleted && (it.setType == "W" || it.reps > 0) }
-                                        if (completed.isEmpty()) {
-                                            onToast("Отметь хотя бы один выполненный подход")
-                                            return@launch
-                                        }
-                                        val vol = TrainingMath.computeSessionVolume(completed)
-                                        val dur = ((System.currentTimeMillis() - session.startedAt) / 1000L).coerceAtLeast(1L)
-                                        val finishedSession = session.copy(
-                                            finishedAt = System.currentTimeMillis(),
-                                            durationSeconds = dur,
-                                            totalVolumeKg = vol,
-                                            isActive = false
-                                        )
-                                        graph.db.workoutDao().updateSession(finishedSession)
-                                        RestTimerBus.skip(context)
-                                        finishResults = WorkoutResultsData.fromSession(
-                                            session = finishedSession,
-                                            sets = completed,
-                                            exercisesById = exById,
-                                            muscleLinks = muscleLinks
-                                        )
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (currentFocusedId != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { focusedExerciseId = null }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("Завершить", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "К списку", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Text("Список", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Text(
+                                if (currentFocusedId != null && focusedIdx >= 0) {
+                                    "Упр. ${focusedIdx + 1} из ${groupedExerciseIds.size}"
+                                } else session.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    TrainingMath.formatDuration(elapsedSec),
+                                    color = KiloColors.Crimson,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${TrainingMath.formatWeight(liveVolume)} кг",
+                                    color = KiloColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (timerState.isRunning) RestTimerBus.skip(context)
+                                else RestTimerBus.start(context, defaultRestSec, exById[currentFocusedId]?.name.orEmpty())
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Timer,
+                                "Таймер отдыха",
+                                tint = if (timerState.isRunning) KiloColors.Crimson else KiloColors.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (currentFocusedId == null) {
+                            IconButton(onClick = { confirmDiscard = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Close, "Отменить", tint = KiloColors.TextMuted, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(2.dp))
+                            Button(
+                                onClick = ::finishActiveWorkout,
+                                colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Завершить", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
                 }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (timerState.isRunning) 96.dp else 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    itemsIndexed(groupedExerciseIds, key = { _, id -> id }) { idx, exId ->
-                        val ex = exById[exId]
-                        val exSets = sets.filter { it.exerciseId == exId }
-                        val prevSets = prevSetsCache[exId].orEmpty()
-                        val ssGroup = exSets.firstOrNull()?.supersetGroup
+                val timerOverlayPad = if (timerState.isRunning) 68 else 0
 
-                        ActiveExerciseCard(
-                            exercise = ex,
-                            sets = exSets,
-                            prevSets = prevSets,
-                            supersetGroup = ssGroup,
-                            useLbs = useLbs,
-                            canMoveUp = idx > 0,
-                            canMoveDown = idx < groupedExerciseIds.lastIndex,
-                            onMoveUp = {
-                                if (idx > 0 && idx < exerciseOrder.size) {
-                                    val tmp = exerciseOrder[idx - 1]
-                                    exerciseOrder[idx - 1] = exerciseOrder[idx]
-                                    exerciseOrder[idx] = tmp
+                if (currentFocusedId == null || focusedIdx < 0) {
+                    // STAGE 1: Clean Drag-to-Reorder Exercise Queue
+                    ActiveQueueStage(
+                        exerciseIds = groupedExerciseIds,
+                        exById = exById,
+                        allSets = sets,
+                        bottomOverlayPaddingDp = timerOverlayPad,
+                        onSwapIndices = { from, to ->
+                            if (from in exerciseOrder.indices && to in exerciseOrder.indices && from != to) {
+                                val tmp = exerciseOrder[from]
+                                exerciseOrder[from] = exerciseOrder[to]
+                                exerciseOrder[to] = tmp
+                            }
+                        },
+                        onOpenExercise = { exId -> focusedExerciseId = exId },
+                        onAddExercise = { showExercisePicker = true },
+                        onFinishWorkout = ::finishActiveWorkout,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    // STAGE 2: Focused Sequential Exercise Execution
+                    val ex = exById[currentFocusedId]
+                    val exSets = sets.filter { it.exerciseId == currentFocusedId }
+                    val exLinks = muscleLinks.filter { it.exerciseId == currentFocusedId }
+                    val prevSets = prevSetsCache[currentFocusedId].orEmpty()
+
+                    FocusedExerciseStage(
+                        exercise = ex,
+                        muscleLinks = exLinks,
+                        currentIdx = focusedIdx,
+                        totalCount = groupedExerciseIds.size,
+                        sets = exSets,
+                        prevSets = prevSets,
+                        useLbs = useLbs,
+                        bottomOverlayPaddingDp = timerOverlayPad,
+                        onOpenDetail = { if (ex != null) activeDetailExercise = ex },
+                        onSaveNote = { note ->
+                            scope.launch { graph.db.exerciseDao().updatePersonalNote(currentFocusedId, note) }
+                        },
+                        onOpenSetEditor = { ws -> if (ex != null) editingSetPair = ex to ws },
+                        onUpdateSet = { updated ->
+                            val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
+                            val safe = updated.copy(
+                                weightKg = TrainingMath.sanitizeWeight(updated.weightKg, maxKg),
+                                reps = TrainingMath.sanitizeReps(updated.reps)
+                            )
+                            scope.launch { graph.db.workoutDao().updateSet(safe) }
+                        },
+                        onToggleComplete = { ws ->
+                            scope.launch {
+                                val newDone = !ws.isCompleted
+                                if (newDone && ws.setType != "W" && ws.reps <= 0) {
+                                    onToast("Укажи количество повторений (> 0)")
+                                    return@launch
                                 }
-                            },
-                            onMoveDown = {
-                                if (idx >= 0 && idx < exerciseOrder.lastIndex) {
-                                    val tmp = exerciseOrder[idx + 1]
-                                    exerciseOrder[idx + 1] = exerciseOrder[idx]
-                                    exerciseOrder[idx] = tmp
-                                }
-                            },
-                            onOpenDetail = {
-                                if (ex != null) activeDetailExercise = ex
-                            },
-                            onDeleteExercise = {
-                                scope.launch { exSets.forEach { graph.db.workoutDao().deleteSet(it) } }
-                            },
-                            onOpenSetEditor = { ws ->
-                                if (ex != null) editingSetPair = ex to ws
-                            },
-                            onSaveNote = { note ->
-                                scope.launch { graph.db.exerciseDao().updatePersonalNote(exId, note) }
-                            },
-                            onToggleSuperset = {
-                                scope.launch {
-                                    val next = when (ssGroup) {
-                                        null -> 1
-                                        1 -> 2
-                                        2 -> 3
-                                        else -> null
-                                    }
-                                    exSets.forEach { graph.db.workoutDao().updateSet(it.copy(supersetGroup = next)) }
-                                }
-                            },
-                            onUpdateSet = { updated ->
-                                val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
-                                val safe = updated.copy(
-                                    weightKg = TrainingMath.sanitizeWeight(updated.weightKg, maxKg),
-                                    reps = TrainingMath.sanitizeReps(updated.reps)
-                                )
-                                scope.launch { graph.db.workoutDao().updateSet(safe) }
-                            },
-                            onToggleComplete = { ws ->
-                                scope.launch {
-                                    val newDone = !ws.isCompleted
-                                    if (newDone && ws.setType != "W" && ws.reps <= 0) {
-                                        onToast("Укажи количество повторений (> 0)")
-                                        return@launch
-                                    }
-                                    var isPr = false
-                                    if (newDone && ws.setType != "W" && ws.weightKg > 0 && ws.reps > 0) {
+                                var isPr = false
+                                if (newDone && ws.setType != "W" && ws.reps > 0) {
+                                    if (ws.weightKg > 0) {
                                         val history = graph.db.workoutDao().getHistoricalWorkingSets(ws.exerciseId, session.id)
                                         val prev1RM = history.maxOfOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: 0.0
                                         val prevMaxW = history.maxOfOrNull { it.weightKg } ?: 0.0
                                         isPr = TrainingMath.isNewPR(ws.weightKg, ws.reps, ws.setType, prev1RM, prevMaxW)
-                                        RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex?.name.orEmpty())
                                     }
-                                    graph.db.workoutDao().updateSet(ws.copy(isCompleted = newDone, isPR = isPr))
+                                    // Start rest timer for ALL completed working sets (including bodyweight!)
+                                    RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex?.name.orEmpty())
                                 }
-                            },
-                            onDeleteSet = { ws ->
-                                scope.launch { graph.db.workoutDao().deleteSet(ws) }
-                            },
-                            onAddSet = {
-                                scope.launch {
-                                    val last = exSets.lastOrNull()
-                                    val fallback = if (last == null || (last.weightKg == 0.0 && last.reps == 0)) {
-                                        graph.db.workoutDao().getLastNonZeroSetForExercise(exId)
-                                    } else null
-                                    val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
-                                    graph.db.workoutDao().insertSet(
-                                        WorkoutSetEntity(
-                                            sessionId = session.id,
-                                            exerciseId = exId,
-                                            setNumber = exSets.size + 1,
-                                            weightKg = TrainingMath.sanitizeWeight(last?.weightKg?.takeIf { it > 0 } ?: fallback?.weightKg ?: 0.0, maxKg),
-                                            reps = TrainingMath.sanitizeReps(last?.reps?.takeIf { it > 0 } ?: fallback?.reps ?: 10),
-                                            setType = "N",
-                                            supersetGroup = ssGroup,
-                                            restSeconds = last?.restSeconds ?: defaultRestSec
-                                        )
-                                    )
-                                }
+                                graph.db.workoutDao().updateSet(ws.copy(isCompleted = newDone, isPR = isPr))
                             }
-                        )
-                    }
-
-                    item {
-                        FilledTonalButton(
-                            onClick = { showExercisePicker = true },
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Default.Add, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Добавить упражнение", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                        },
+                        onAddSet = {
+                            scope.launch {
+                                val last = exSets.lastOrNull()
+                                val fallback = if (last == null || (last.weightKg == 0.0 && last.reps == 0)) {
+                                    graph.db.workoutDao().getLastNonZeroSetForExercise(currentFocusedId)
+                                } else null
+                                val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
+                                graph.db.workoutDao().insertSet(
+                                    WorkoutSetEntity(
+                                        sessionId = session.id,
+                                        exerciseId = currentFocusedId,
+                                        setNumber = exSets.size + 1,
+                                        weightKg = TrainingMath.sanitizeWeight(last?.weightKg?.takeIf { it > 0 } ?: fallback?.weightKg ?: 0.0, maxKg),
+                                        reps = TrainingMath.sanitizeReps(last?.reps?.takeIf { it > 0 } ?: fallback?.reps ?: 10),
+                                        setType = "N",
+                                        supersetGroup = last?.supersetGroup,
+                                        restSeconds = last?.restSeconds ?: defaultRestSec
+                                    )
+                                )
+                            }
+                        },
+                        onDeleteExercise = {
+                            scope.launch {
+                                exSets.forEach { graph.db.workoutDao().deleteSet(it) }
+                                focusedExerciseId = null
+                            }
+                        },
+                        onPrev = if (focusedIdx > 0) ({ focusedExerciseId = groupedExerciseIds[focusedIdx - 1] }) else null,
+                        onNext = if (focusedIdx < groupedExerciseIds.lastIndex) ({ focusedExerciseId = groupedExerciseIds[focusedIdx + 1] }) else null,
+                        onFinishWorkout = ::finishActiveWorkout,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
             if (timerState.isRunning) {
-                Surface(
-                    color = KiloColors.CardElevated,
-                    shape = RoundedCornerShape(18.dp),
-                    shadowElevation = 8.dp,
+                RestTimerBanner(
+                    timerState = timerState,
+                    onAdjust = { RestTimerBus.adjust(context, it) },
+                    onSkip = { RestTimerBus.skip(context) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .fillMaxWidth()
-                        .border(1.dp, KiloColors.Crimson.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Timer, null, tint = KiloColors.Crimson)
-                            Column {
-                                Text(
-                                    TrainingMath.formatDuration(timerState.remainingSeconds.toLong()),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KiloColors.TextPrimary
-                                )
-                                if (timerState.exerciseName.isNotBlank()) {
-                                    Text(timerState.exerciseName, fontSize = 11.sp, color = KiloColors.TextSecondary, maxLines = 1)
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(onClick = { RestTimerBus.adjust(context, -15) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text("-15с", color = KiloColors.TextSecondary)
-                            }
-                            TextButton(onClick = { RestTimerBus.adjust(context, 15) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text("+15с", color = KiloColors.Ember, fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(onClick = { RestTimerBus.skip(context) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text("Пропустить", color = KiloColors.Crimson, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
+                        .padding(start = 12.dp, end = 12.dp, bottom = 78.dp)
+                )
             }
         }
     }
@@ -1364,7 +1361,7 @@ private fun InlineMetric(label: String, value: String, accent: Color, modifier: 
 }
 
 @Composable
-private fun ActiveExerciseCard(
+internal fun ActiveExerciseCard(
     exercise: ExerciseEntity?,
     sets: List<WorkoutSetEntity>,
     prevSets: List<WorkoutSetEntity>,

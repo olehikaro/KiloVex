@@ -5,7 +5,6 @@ import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.MotionEvent
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
@@ -101,36 +100,8 @@ fun Body3DView(
                 mediaPlaybackRequiresUserGesture = false
             }
 
-            // Prevent parent ScrollView / LazyColumn from stealing 360° orbit drags.
-            // When allowParentVerticalScroll is true (e.g. inside WorkoutResultsScreen), let vertical swipes scroll the page!
-            var touchStartX = 0f
-            var touchStartY = 0f
-            setOnTouchListener { v, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        touchStartX = event.x
-                        touchStartY = event.y
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (currentAllowParentVScroll) {
-                            val dx = kotlin.math.abs(event.x - touchStartX)
-                            val dy = kotlin.math.abs(event.y - touchStartY)
-                            if (dy > dx && dy > 12f) {
-                                v.parent?.requestDisallowInterceptTouchEvent(false)
-                            } else {
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                            }
-                        } else {
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        v.parent?.requestDisallowInterceptTouchEvent(false)
-                    }
-                }
-                false
-            }
+            // Free 3D rotation is disabled; taps pass directly to WebGL muscle raycasting
+            // and parent containers scroll natively without touch interception.
 
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(msg: ConsoleMessage): Boolean {

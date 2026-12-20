@@ -140,21 +140,26 @@ fun ProgramBuilderScreen(
 
     val safeIdx = activeDayIdx.coerceIn(0, (days.size - 1).coerceAtLeast(0))
     val currentDay = days[safeIdx]
-    val canSave = days.isNotEmpty() && days.all { it.name.isNotBlank() && it.exercises.isNotEmpty() }
+    val nonEmptyDays = days.filter { it.exercises.isNotEmpty() }
+    val canSave = nonEmptyDays.isNotEmpty()
 
     fun updateCurrentDay(transform: (DayDraft) -> DayDraft) {
         days[safeIdx] = transform(days[safeIdx])
     }
 
     fun doSave() {
-        val keptIds = days.mapNotNull { it.existingTemplateId }.toSet()
+        if (nonEmptyDays.isEmpty()) return
+        val normalizedDays = nonEmptyDays.mapIndexed { idx, d ->
+            if (d.name.isBlank()) d.copy(name = "День ${idx + 1}") else d
+        }
+        val keptIds = normalizedDays.mapNotNull { it.existingTemplateId }.toSet()
         val deletedIds = (originalIds - keptIds).toList()
         val finalProgName = when {
             programName.isNotBlank() -> programName.trim()
-            days.size >= 2 -> "Моя программа"
+            normalizedDays.size >= 2 -> "Моя программа"
             else -> ""
         }
-        onSave(finalProgName, deletedIds, days.toList())
+        onSave(finalProgName, deletedIds, normalizedDays)
     }
 
     Column(
@@ -472,7 +477,7 @@ fun ProgramBuilderScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF07090D))
             ) {
                 Text(
-                    if (days.size >= 2) "Сохранить программу (${days.size} дн.)" else "Сохранить план",
+                    if (nonEmptyDays.size >= 2) "Сохранить программу (${nonEmptyDays.size} дн.)" else "Сохранить план",
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )

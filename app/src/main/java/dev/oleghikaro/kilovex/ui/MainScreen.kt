@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,17 +46,17 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.ui.atlas.AtlasScreen
+import dev.oleghikaro.kilovex.ui.body.BodyTabScreen
 import dev.oleghikaro.kilovex.ui.coach.CoachScreen
 import dev.oleghikaro.kilovex.ui.settings.SettingsScreen
-import dev.oleghikaro.kilovex.ui.stats.StatsScreen
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import dev.oleghikaro.kilovex.ui.workout.WorkoutScreen
 import kotlinx.coroutines.launch
 
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
-    WORKOUT("workout", "Треня", Icons.Default.FitnessCenter),
+    WORKOUT("workout", "Треня", Icons.Default.CalendarMonth),
+    BODY("body", "Тело", Icons.Default.AccessibilityNew),
     ATLAS("atlas", "База", Icons.AutoMirrored.Filled.MenuBook),
-    STATS("stats", "Прогресс", Icons.AutoMirrored.Filled.ShowChart),
     COACH("coach", "Тренер", Icons.Default.AutoAwesome),
     SETTINGS("settings", "Профиль", Icons.Default.Person)
 }
@@ -167,17 +167,17 @@ fun MainScreen(graph: AppGraph) {
                         onToast = ::showToast
                     )
                 }
+                composable(Dest.BODY.route) {
+                    BodyTabScreen(
+                        graph = graph,
+                        onAskAi = ::openCoachWithPrompt
+                    )
+                }
                 composable(Dest.ATLAS.route) {
                     AtlasScreen(
                         graph = graph,
                         initialMuscleFilter = pendingAtlasMuscle,
                         onConsumeFilter = { pendingAtlasMuscle = null },
-                        onAskAi = ::openCoachWithPrompt
-                    )
-                }
-                composable(Dest.STATS.route) {
-                    StatsScreen(
-                        graph = graph,
                         onAskAi = ::openCoachWithPrompt
                     )
                 }

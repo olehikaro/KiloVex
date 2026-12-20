@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.oleghikaro.kilovex.domain.ExerciseMatcher
 
 @Database(
     entities = [
@@ -75,6 +76,32 @@ abstract class KiloVexDatabase : RoomDatabase() {
                         biomechanicsJoint = seed.biomechanicsJoint,
                         biomechanicsAngles = seed.biomechanicsAngles
                     )
+                }
+            }
+
+            // Auto-heal any custom/AI exercises missing muscle links so the 3D map NEVER shows 0/18
+            val allLinks = exDao.getAllMuscleLinks()
+            val linksByExId = allLinks.groupBy { it.exerciseId }
+            val allExercises = exDao.getAllExercises()
+            val catalogWithLinks = allExercises.filter { !it.isCustom && it.id in linksByExId }
+            for (ex in allExercises) {
+                if (ex.id !in linksByExId) {
+                    val matched = ExerciseMatcher.findBestMatch(ex.name, catalogWithLinks)
+                    val matchedLinks = matched?.let { linksByExId[it.id] }
+                    if (!matchedLinks.isNullOrEmpty()) {
+                        exDao.insertMuscleLinks(matchedLinks.map { it.copy(exerciseId = ex.id) })
+                        if (ex.imageUrlsCsv.isBlank() || ex.resistanceProfile.isBlank()) {
+                            exDao.backfillExerciseMetaByName(
+                                name = ex.name,
+                                imageUrlsCsv = matched.imageUrlsCsv,
+                                resistanceProfile = matched.resistanceProfile,
+                                biomechanicsJoint = matched.biomechanicsJoint,
+                                biomechanicsAngles = matched.biomechanicsAngles
+                            )
+                        }
+                    } else {
+                        exDao.insertMuscleLinks(ExerciseMatcher.inferMuscleRefs(ex.id, ex.name))
+                    }
                 }
             }
         }

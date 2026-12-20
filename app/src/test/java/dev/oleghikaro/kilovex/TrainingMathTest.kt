@@ -11,6 +11,7 @@ import dev.oleghikaro.kilovex.data.UserProfile
 import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
 import dev.oleghikaro.kilovex.data.WorkoutSetEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
+import dev.oleghikaro.kilovex.domain.ExerciseMatcher
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import org.junit.Assert.assertEquals
@@ -264,5 +265,22 @@ class TrainingMathTest {
         val extPlain = GeminiClient.extractProposalFromText(plain)
         assertNull(extPlain.proposalJson)
         assertEquals(plain, extPlain.cleanText)
+    }
+
+    @Test
+    fun exerciseMatcher_matchesRussianVariantsAndInfersMuscles() {
+        val catalog = listOf(
+            ExerciseEntity(id = 10, name = "Жим штанги лёжа", equipment = "Штанга", instructions = ""),
+            ExerciseEntity(id = 11, name = "Подтягивания широким хватом", equipment = "Свой вес", instructions = "")
+        )
+        val matched = ExerciseMatcher.findBestMatch("Жим штанги лежа на горизонтальной скамье", catalog)
+        assertNotNull(matched)
+        assertEquals(10L, matched!!.id)
+
+        val inferred = ExerciseMatcher.inferMuscleRefs(99L, "Прыжки на тумбу (мягкое приземление)")
+        val ids = inferred.map { it.muscleId }.toSet()
+        assertTrue(ids.contains("quads"))
+        assertTrue(ids.contains("glutes"))
+        assertTrue(ids.contains("calves"))
     }
 }

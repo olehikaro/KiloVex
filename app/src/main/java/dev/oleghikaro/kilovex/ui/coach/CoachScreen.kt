@@ -77,6 +77,7 @@ import dev.oleghikaro.kilovex.data.ChatMessageEntity
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
+import dev.oleghikaro.kilovex.domain.ExerciseMatcher
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -339,21 +340,21 @@ fun CoachScreen(
                     message = msg,
                     onApplyProposal = { proposal ->
                         scope.launch {
-                            val existing = graph.db.exerciseDao().getAllExercises()
+                            val existing = graph.db.exerciseDao().getAllExercises().toMutableList()
                             val items = proposal.exercises.mapIndexed { idx, ep ->
-                                val match = existing.firstOrNull {
-                                    it.name.equals(ep.name, ignoreCase = true) ||
-                                        it.name.contains(ep.name, ignoreCase = true) ||
-                                        ep.name.contains(it.name, ignoreCase = true)
-                                }
-                                val exId = match?.id ?: graph.db.exerciseDao().insertExercise(
-                                    ExerciseEntity(
+                                val match = ExerciseMatcher.findBestMatch(ep.name, existing)
+                                val exId = if (match != null) match.id else {
+                                    val created = ExerciseEntity(
                                         name = ep.name,
                                         equipment = "Гантели",
                                         instructions = "Добавлено ИИ-тренером KiloVex",
                                         isCustom = true
                                     )
-                                )
+                                    val newId = graph.db.exerciseDao().insertExercise(created)
+                                    graph.db.exerciseDao().insertMuscleLinks(ExerciseMatcher.inferMuscleRefs(newId, ep.name))
+                                    existing.add(created.copy(id = newId))
+                                    newId
+                                }
                                 TemplateExerciseEntity(
                                     templateId = 0,
                                     exerciseId = exId,
@@ -382,11 +383,7 @@ fun CoachScreen(
                                     dayOrder = dayIdx
                                 )
                                 val items = day.exercises.mapIndexed { idx, ep ->
-                                    val match = existing.firstOrNull {
-                                        it.name.equals(ep.name, ignoreCase = true) ||
-                                            it.name.contains(ep.name, ignoreCase = true) ||
-                                            ep.name.contains(it.name, ignoreCase = true)
-                                    }
+                                    val match = ExerciseMatcher.findBestMatch(ep.name, existing)
                                     val exId = if (match != null) match.id else {
                                         val created = ExerciseEntity(
                                             name = ep.name,
@@ -395,6 +392,7 @@ fun CoachScreen(
                                             isCustom = true
                                         )
                                         val newId = graph.db.exerciseDao().insertExercise(created)
+                                        graph.db.exerciseDao().insertMuscleLinks(ExerciseMatcher.inferMuscleRefs(newId, ep.name))
                                         existing.add(created.copy(id = newId))
                                         newId
                                     }
@@ -671,7 +669,12 @@ private fun ChatBubble(
                     Text("Программа: ${prog.programName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF56D8F8))
                     prog.days.forEachIndexed { idx, day ->
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("День ${idx + 1} · ${day.name}", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White)
+                            val dayTitle = if (day.name.trim().startsWith("День", ignoreCase = true)) {
+                                day.name.trim()
+                            } else {
+                                "День ${idx + 1} · ${day.name.trim()}"
+                            }
+                            Text(dayTitle, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White)
                             day.exercises.forEach { e ->
                                 Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax}", fontSize = 11.sp, color = KiloColors.TextSecondary)
                             }

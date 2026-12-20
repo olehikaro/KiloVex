@@ -73,15 +73,12 @@ const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerH
 camera.position.set(0.28, 0.98, 3.38);
 
 const controls = new OrbitControls(camera, renderer.domElement);
+controls.enabled = false;
+controls.enableRotate = false;
+controls.enablePan = false;
+controls.enableZoom = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.075;
-controls.enablePan = false;
-controls.rotateSpeed = 0.72;
-controls.zoomSpeed = 0.85;
-controls.minDistance = 1.15;
-controls.maxDistance = 4.2;
-controls.minPolarAngle = 0.25;
-controls.maxPolarAngle = Math.PI - 0.35;
 controls.target.copy(targetPos);
 controls.update();
 
@@ -390,15 +387,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const dt = performance.now() - downInfo.t;
   downInfo = null;
 
-  if (dist > 10 || dt > 350 || !bodyMesh) return;
-
-  const now = performance.now();
-  if (now - lastTapTime < 260) {
-    lastTapTime = 0;
-    setCameraPreset('reset');
-    return;
-  }
-  lastTapTime = now;
+  if (dist > 14 || dt > 400 || !bodyMesh) return;
 
   const rect = renderer.domElement.getBoundingClientRect();
   ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
