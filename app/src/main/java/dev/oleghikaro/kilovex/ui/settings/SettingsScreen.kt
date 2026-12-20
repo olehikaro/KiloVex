@@ -70,6 +70,7 @@ fun SettingsScreen(
     val profile by graph.prefs.profile.collectAsState()
     val reminders by graph.prefs.reminders.collectAsState()
     val defaultRest by graph.prefs.defaultRestSec.collectAsState()
+    val bodyGender by graph.prefs.bodyGender.collectAsState()
 
     var apiKeyDraft by remember { mutableStateOf("") }
     var testingKey by remember { mutableStateOf(false) }
@@ -255,6 +256,23 @@ fun SettingsScreen(
         // Profile
         item {
             SectionCard("Профиль атлета") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("3D-модель тела", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("male" to "Мужское", "female" to "Женское").forEach { (key, label) ->
+                            FilterChip(
+                                selected = bodyGender == key,
+                                onClick = {
+                                    if (bodyGender != key) {
+                                        graph.prefs.setBodyGender(key)
+                                        onToast(if (key == "female") "Выбрана женская 3D-модель" else "Выбрана мужская 3D-модель")
+                                    }
+                                },
+                                label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = weightDraft,
                     onValueChange = { weightDraft = it },

@@ -390,9 +390,10 @@ fun FocusedExerciseStage(
                             )
                             val meta = buildString {
                                 append(exercise?.equipment ?: "")
-                                if (!exercise?.resistanceProfile.isNullOrBlank()) {
+                                val prof = exercise?.resistanceProfile.orEmpty()
+                                if (prof.isNotBlank()) {
                                     if (isNotEmpty()) append(" · ")
-                                    append(exercise?.resistanceProfile)
+                                    append(prof)
                                 }
                             }
                             if (meta.isNotBlank()) {

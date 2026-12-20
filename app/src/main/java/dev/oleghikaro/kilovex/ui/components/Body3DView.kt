@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -44,6 +45,8 @@ import androidx.webkit.WebViewAssetLoader
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import org.json.JSONObject
+
+val LocalBodyGender = staticCompositionLocalOf { "male" }
 
 data class TappedMuscle3D(
     val partId: Int,
@@ -67,6 +70,7 @@ fun Body3DView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val bodyGender = LocalBodyGender.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var isReady by remember { mutableStateOf(false) }
 
@@ -144,7 +148,7 @@ fun Body3DView(
                 "AndroidBridge"
             )
 
-            loadUrl("https://appassets.androidplatform.net/assets/viewer3d/index.html")
+            loadUrl("https://appassets.androidplatform.net/assets/viewer3d/index.html?gender=$bodyGender")
         }
     }
 
@@ -152,6 +156,12 @@ fun Body3DView(
         onDispose {
             webView.destroy()
         }
+    }
+
+    // Live-switch male / female 3D anatomical mesh when changed in Profile
+    LaunchedEffect(isReady, bodyGender) {
+        if (!isReady) return@LaunchedEffect
+        webView.evaluateJavascript("window.Kilo3D && window.Kilo3D.setGender('$bodyGender');", null)
     }
 
     // Sync heatmap intensities into GLSL uniforms

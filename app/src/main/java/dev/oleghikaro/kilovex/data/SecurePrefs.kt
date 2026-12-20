@@ -49,6 +49,9 @@ class SecurePrefs(context: Context) {
     private val _useLbs = MutableStateFlow(prefs.getBoolean(KEY_USE_LBS, false))
     val useLbs: StateFlow<Boolean> = _useLbs.asStateFlow()
 
+    private val _bodyGender = MutableStateFlow(prefs.getString(KEY_BODY_GENDER, "male") ?: "male")
+    val bodyGender: StateFlow<String> = _bodyGender.asStateFlow()
+
     fun setApiKey(rawKey: String) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
@@ -111,6 +114,12 @@ class SecurePrefs(context: Context) {
     fun setUseLbs(useLbs: Boolean) {
         prefs.edit().putBoolean(KEY_USE_LBS, useLbs).apply()
         _useLbs.value = useLbs
+    }
+
+    fun setBodyGender(gender: String) {
+        val norm = if (gender == "female") "female" else "male"
+        prefs.edit().putString(KEY_BODY_GENDER, norm).apply()
+        _bodyGender.value = norm
     }
 
     private fun loadProfile() = UserProfile(
@@ -190,5 +199,6 @@ class SecurePrefs(context: Context) {
         private const val KEY_CLEANED_STARTERS = "cleaned_starters_v1"
         private const val KEY_SANITIZED_CHEAT = "sanitized_cheat_v1"
         private const val KEY_USE_LBS = "use_lbs"
+        private const val KEY_BODY_GENDER = "body_gender"
     }
 }

@@ -68,7 +68,8 @@ private val CYAN_ACCENT = Color(0xFF00E5FF)
 @Composable
 fun BodyTabScreen(
     graph: AppGraph,
-    onAskAi: (String) -> Unit = {}
+    onAskAi: (String) -> Unit = {},
+    onAddExerciseToWorkout: (ExerciseEntity, String) -> Unit = { _, _ -> }
 ) {
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf("MAP") } // MAP | STATS
@@ -139,6 +140,7 @@ fun BodyTabScreen(
         var cameraCommand by remember { mutableStateOf<Pair<String, Int>?>(null) }
         var camNonce by remember { mutableIntStateOf(0) }
         var showMuscleExercisesSheet by remember { mutableStateOf(false) }
+        var isolationOnlySheet by remember { mutableStateOf(false) }
         var detailExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
 
         val weekAgoMs = remember { System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000 }
@@ -372,22 +374,8 @@ fun BodyTabScreen(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isolateMode) CYAN_ACCENT.copy(alpha = 0.22f) else KiloColors.CardElevated)
-                                        .border(1.dp, if (isolateMode) CYAN_ACCENT else KiloColors.Hairline, RoundedCornerShape(10.dp))
-                                        .clickable { isolateMode = !isolateMode }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        if (isolateMode) "Показать всё" else "Изолировать",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isolateMode) CYAN_ACCENT else Color.White
-                                    )
+                                val primaryCount = remember(m.groupId, muscleLinks) {
+                                    muscleLinks.filter { it.muscleId == m.groupId && it.role == "PRIMARY" }.map { it.exerciseId }.distinct().size
                                 }
                                 val count = remember(m.groupId, muscleLinks) {
                                     muscleLinks.filter { it.muscleId == m.groupId }.map { it.exerciseId }.distinct().size
@@ -396,13 +384,36 @@ fun BodyTabScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White)
-                                        .clickable { showMuscleExercisesSheet = true }
+                                        .background(CYAN_ACCENT.copy(alpha = 0.16f))
+                                        .border(1.dp, CYAN_ACCENT.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            isolationOnlySheet = true
+                                            showMuscleExercisesSheet = true
+                                        }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        "Упражнения ($count)",
+                                        "Изоляция ($primaryCount)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CYAN_ACCENT
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White)
+                                        .clickable {
+                                            isolationOnlySheet = false
+                                            showMuscleExercisesSheet = true
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Все упр. ($count)",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.Black
@@ -419,24 +430,39 @@ fun BodyTabScreen(
             val tm = tappedMuscle!!
             val exById = remember(exercises) { exercises.associateBy { it.id } }
             val roleOrder = mapOf("PRIMARY" to 0, "SECONDARY" to 1, "STABILIZER" to 2)
-            val listForMuscle = remember(tm.groupId, muscleLinks, exById) {
-                muscleLinks
-                    .filter { it.muscleId == tm.groupId }
-                    .mapNotNull { ref -> exById[ref.exerciseId]?.let { it to ref.role } }
-                    .sortedBy { roleOrder[it.second] ?: 3 }
+            val listForMuscle = remember(tm.groupId, muscleLinks, exById, isolationOnlySheet) {
+                if (isolationOnlySheet) {
+                    // Prioritize pure isolation (single primary muscle & fewest secondary muscles)
+                    val primaryCountsByEx = muscleLinks.filter { it.role == "PRIMARY" }.groupingBy { it.exerciseId }.eachCount()
+                    val secCountsByEx = muscleLinks.filter { it.role == "SECONDARY" }.groupingBy { it.exerciseId }.eachCount()
+                    muscleLinks
+                        .filter { it.muscleId == tm.groupId && it.role == "PRIMARY" }
+                        .mapNotNull { ref -> exById[ref.exerciseId]?.let { it to ref.role } }
+                        .sortedWith(compareBy({ primaryCountsByEx[it.first.id] ?: 1 }, { secCountsByEx[it.first.id] ?: 0 }, { it.first.name }))
+                } else {
+                    muscleLinks
+                        .filter { it.muscleId == tm.groupId }
+                        .mapNotNull { ref -> exById[ref.exerciseId]?.let { it to ref.role } }
+                        .sortedBy { roleOrder[it.second] ?: 3 }
+                }
             }
             ModalBottomSheet(
                 onDismissRequest = { showMuscleExercisesSheet = false },
                 containerColor = KiloColors.Surface
             ) {
                 MuscleExercisesSheetContent(
-                    muscleNameRu = tm.nameRu,
+                    muscleNameRu = if (isolationOnlySheet) "Изоляция: ${tm.nameRu}" else tm.nameRu,
                     funcRu = tm.funcRu,
                     effectiveSets = muscleLoad[tm.groupId] ?: 0f,
                     exercisesWithRole = listForMuscle,
+                    subtitleOverride = if (isolationOnlySheet) "${listForMuscle.size} прицельных упр. · жми «+», чтобы добавить в треню" else null,
                     onPickExercise = { ex ->
                         showMuscleExercisesSheet = false
                         detailExercise = ex
+                    },
+                    onAddToWorkout = { ex ->
+                        showMuscleExercisesSheet = false
+                        onAddExerciseToWorkout(ex, tm.nameRu)
                     }
                 )
             }

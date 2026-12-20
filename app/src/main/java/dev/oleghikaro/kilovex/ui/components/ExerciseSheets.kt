@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayCircle
@@ -117,7 +118,9 @@ fun MuscleExercisesSheetContent(
     funcRu: String,
     effectiveSets: Float,
     exercisesWithRole: List<Pair<ExerciseEntity, String>>, // role: PRIMARY | SECONDARY | STABILIZER
-    onPickExercise: (ExerciseEntity) -> Unit
+    onPickExercise: (ExerciseEntity) -> Unit,
+    subtitleOverride: String? = null,
+    onAddToWorkout: ((ExerciseEntity) -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -132,7 +135,7 @@ fun MuscleExercisesSheetContent(
                 Text(funcRu, fontSize = 12.sp, color = Color(0xFF56D8F8))
             }
             Text(
-                "${exercisesWithRole.size} упр.  ·  ${String.format(Locale.US, "%.1f", effectiveSets)} эфф. подх. за период",
+                subtitleOverride ?: "${exercisesWithRole.size} упр.  ·  ${String.format(Locale.US, "%.1f", effectiveSets)} эфф. подх. за период",
                 fontSize = 12.sp,
                 color = KiloColors.TextSecondary,
                 modifier = Modifier.padding(top = 1.dp)
@@ -193,7 +196,19 @@ fun MuscleExercisesSheetContent(
                                 Text(ex.equipment, fontSize = 11.sp, color = KiloColors.TextMuted)
                             }
                         }
-                        if (ex.videoUrl.isNotBlank()) {
+                        if (onAddToWorkout != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KiloColors.Crimson.copy(alpha = 0.18f))
+                                    .border(1.dp, KiloColors.Crimson.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .clickable { onAddToWorkout(ex) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Add, "В тренировку", tint = KiloColors.Crimson, modifier = Modifier.size(18.dp))
+                            }
+                        } else if (ex.videoUrl.isNotBlank()) {
                             Icon(Icons.Default.PlayCircle, null, tint = KiloColors.TextMuted, modifier = Modifier.size(20.dp))
                         }
                     }

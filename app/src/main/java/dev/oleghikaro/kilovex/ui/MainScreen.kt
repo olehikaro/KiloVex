@@ -24,10 +24,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +47,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.oleghikaro.kilovex.AppGraph
+import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
+import dev.oleghikaro.kilovex.data.WorkoutSetEntity
+import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.atlas.AtlasScreen
 import dev.oleghikaro.kilovex.ui.body.BodyTabScreen
 import dev.oleghikaro.kilovex.ui.coach.CoachScreen
+import dev.oleghikaro.kilovex.ui.components.LocalBodyGender
 import dev.oleghikaro.kilovex.ui.settings.SettingsScreen
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import dev.oleghikaro.kilovex.ui.workout.WorkoutScreen
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
@@ -79,14 +87,27 @@ fun MainScreen(graph: AppGraph) {
     val currentRoute = backStack?.destination?.route ?: Dest.WORKOUT.route
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var snackbarJob by remember { mutableStateOf<Job?>(null) }
+    var snackbarDismissJob by remember { mutableStateOf<Job?>(null) }
+    val bodyGender by graph.prefs.bodyGender.collectAsState()
     var pendingAtlasMuscle by remember { mutableStateOf<String?>(null) }
     var pendingCoachPrompt by remember { mutableStateOf<String?>(null) }
     var pendingOpenProgramWizard by remember { mutableStateOf(false) }
 
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    // Prevent snackbar spam stacking and guarantee short auto-dismiss (~2.2s)
     fun showToast(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
+        snackbarJob?.cancel()
+        snackbarDismissJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarJob = scope.launch {
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
+        }
+        snackbarDismissJob = scope.launch {
+            delay(2200L)
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
     }
 
     fun openCoachWithPrompt(prompt: String) {
@@ -107,6 +128,7 @@ fun MainScreen(graph: AppGraph) {
         }
     }
 
+    CompositionLocalProvider(LocalBodyGender provides bodyGender) {
     Scaffold(
         containerColor = KiloColors.AmoledBlack,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -170,7 +192,46 @@ fun MainScreen(graph: AppGraph) {
                 composable(Dest.BODY.route) {
                     BodyTabScreen(
                         graph = graph,
-                        onAskAi = ::openCoachWithPrompt
+                        onAskAi = ::openCoachWithPrompt,
+                        onAddExerciseToWorkout = { ex, muscleName ->
+                            scope.launch {
+                                val dao = graph.db.workoutDao()
+                                val existingActive = dao.getActiveSession()
+                                val sId = existingActive?.id ?: dao.insertSession(
+                                    WorkoutSessionEntity(
+                                        title = "Изоляция: $muscleName",
+                                        startedAt = System.currentTimeMillis(),
+                                        isActive = true
+                                    )
+                                )
+                                val prev = dao.getPreviousCompletedSets(ex.id)
+                                val fallback = if (prev.isEmpty()) dao.getLastNonZeroSetForExercise(ex.id) else null
+                                val hint = prev.firstOrNull() ?: fallback
+                                val maxKg = TrainingMath.maxRealisticWeightKg(ex.name, ex.equipment)
+                                val restSec = graph.prefs.defaultRestSec.value
+                                dao.insertSets(
+                                    (1..3).map { n ->
+                                        val src = prev.getOrNull(n - 1) ?: hint
+                                        WorkoutSetEntity(
+                                            sessionId = sId,
+                                            exerciseId = ex.id,
+                                            setNumber = n,
+                                            weightKg = TrainingMath.sanitizeWeight(src?.weightKg ?: 0.0, maxKg),
+                                            reps = TrainingMath.sanitizeReps(src?.reps ?: 10),
+                                            restSeconds = restSec
+                                        )
+                                    }
+                                )
+                                if (existingActive == null) {
+                                    navController.navigate(Dest.WORKOUT.route) {
+                                        popUpTo(Dest.WORKOUT.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
+                                showToast("Добавлено: ${ex.name}")
+                            }
+                        }
                     )
                 }
                 composable(Dest.ATLAS.route) {
@@ -197,5 +258,6 @@ fun MainScreen(graph: AppGraph) {
                 }
             }
         }
+    }
     }
 }

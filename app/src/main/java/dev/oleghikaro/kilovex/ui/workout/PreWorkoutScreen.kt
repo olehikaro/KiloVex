@@ -418,7 +418,8 @@ fun PreWorkoutScreen(
                         onChangeSets = { delta ->
                             planned[idx] = item.copy(targetSets = (item.targetSets + delta).coerceIn(1, 10))
                         },
-                        onRemove = { planned.removeAt(idx) }
+                        onRemove = { planned.removeAt(idx) },
+                        showReorderArrows = false
                     )
                 }
 

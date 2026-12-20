@@ -524,7 +524,8 @@ fun PlannedExerciseRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onChangeSets: (Int) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    showReorderArrows: Boolean = true
 ) {
     Surface(
         color = KiloColors.Card,
@@ -593,30 +594,32 @@ fun PlannedExerciseRow(
                 }
             }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    Icons.Default.ArrowUpward,
-                    "Выше",
-                    tint = if (canMoveUp) Color.White else KiloColors.TextMuted.copy(alpha = 0.25f),
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = canMoveUp) { onMoveUp() }
-                        .padding(2.dp)
-                )
-                Icon(
-                    Icons.Default.ArrowDownward,
-                    "Ниже",
-                    tint = if (canMoveDown) Color.White else KiloColors.TextMuted.copy(alpha = 0.25f),
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = canMoveDown) { onMoveDown() }
-                        .padding(2.dp)
-                )
+            if (showReorderArrows) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        Icons.Default.ArrowUpward,
+                        "Выше",
+                        tint = if (canMoveUp) Color.White else KiloColors.TextMuted.copy(alpha = 0.25f),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = canMoveUp) { onMoveUp() }
+                            .padding(2.dp)
+                    )
+                    Icon(
+                        Icons.Default.ArrowDownward,
+                        "Ниже",
+                        tint = if (canMoveDown) Color.White else KiloColors.TextMuted.copy(alpha = 0.25f),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = canMoveDown) { onMoveDown() }
+                            .padding(2.dp)
+                    )
+                }
             }
             Icon(
                 Icons.Default.Close,

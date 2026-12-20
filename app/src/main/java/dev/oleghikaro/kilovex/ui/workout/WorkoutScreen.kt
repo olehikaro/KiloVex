@@ -1,5 +1,6 @@
 package dev.oleghikaro.kilovex.ui.workout
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -161,6 +162,7 @@ fun WorkoutScreen(
 
     val session = activeSession
     if (finishResults != null) {
+        BackHandler { finishResults = null }
         WorkoutResultsScreen(
             data = finishResults!!,
             onDone = { finishResults = null },
@@ -173,6 +175,7 @@ fun WorkoutScreen(
     }
 
     if (session == null && programBuilderTarget != null) {
+        BackHandler { programBuilderTarget = null }
         ProgramBuilderScreen(
             target = programBuilderTarget!!,
             templates = templates,
@@ -214,6 +217,7 @@ fun WorkoutScreen(
     }
 
     if (session == null && showPreWorkout) {
+        BackHandler { showPreWorkout = false }
         PreWorkoutScreen(
             templates = templates,
             allTemplateItems = allTemplateItems,
@@ -391,6 +395,14 @@ fun WorkoutScreen(
 
         val currentFocusedId = focusedExerciseId
         val focusedIdx = currentFocusedId?.let { groupedExerciseIds.indexOf(it) } ?: -1
+
+        // Intercept system back gesture inside active workout so user never gets kicked out of the app!
+        BackHandler(enabled = currentFocusedId != null) {
+            focusedExerciseId = null
+        }
+        BackHandler(enabled = currentFocusedId == null) {
+            confirmDiscard = true
+        }
 
         Box(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
             Column(modifier = Modifier.fillMaxSize()) {

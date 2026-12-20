@@ -467,8 +467,60 @@ function applyHeatmap(mapObj) {
   }
 }
 
+let currentGender = new URLSearchParams(window.location.search).get('gender') === 'female' ? 'female' : 'male';
+let bodyRoot = null;
+
+async function loadBodyModel(gender) {
+  const file = gender === 'female' ? './body_female.glb' : './body.glb';
+  const gltf = await new GLTFLoader().loadAsync(file);
+
+  if (bodyRoot) {
+    scene.remove(bodyRoot);
+    bodyRoot.traverse((obj) => {
+      if (obj.isMesh && obj.geometry) obj.geometry.dispose();
+    });
+    bodyRoot = null;
+    bodyMesh = null;
+  }
+
+  gltf.scene.traverse((obj) => {
+    if (obj.isMesh && !bodyMesh) {
+      bodyMesh = obj;
+      const g = obj.geometry;
+      const partAttr = g.getAttribute('_part_id') || g.getAttribute('_PART_ID');
+      const fiberAttr = g.getAttribute('_fiber') || g.getAttribute('_FIBER');
+      const tendonAttr = g.getAttribute('_tendon') || g.getAttribute('_TENDON');
+
+      if (partAttr) g.setAttribute('aPartId', partAttr);
+      else g.setAttribute('aPartId', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
+
+      if (fiberAttr) g.setAttribute('aFiber', fiberAttr);
+      else {
+        const fallback = new Float32Array(g.attributes.position.count * 3);
+        for (let i = 0; i < g.attributes.position.count; i++) fallback[i * 3 + 1] = 1.0;
+        g.setAttribute('aFiber', new THREE.BufferAttribute(fallback, 3));
+      }
+
+      if (tendonAttr) g.setAttribute('aTendon', tendonAttr);
+      else g.setAttribute('aTendon', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
+
+      obj.material = shaderMat;
+    }
+  });
+
+  bodyRoot = gltf.scene;
+  scene.add(bodyRoot);
+  renderer.render(scene, camera);
+}
+
 window.Kilo3D = {
   setHeatmap(mapObj) { applyHeatmap(mapObj); },
+  setGender(g) {
+    const target = g === 'female' ? 'female' : 'male';
+    if (target === currentGender || !shaderMat) return;
+    currentGender = target;
+    loadBodyModel(target).catch((err) => console.error('Kilo3D gender switch error:', err));
+  },
   selectGroup(groupId) {
     if (!shaderMat) { pendingSelection = groupId; return; }
     if (!groupId) { clearSelectionInternal(false); return; }
@@ -489,7 +541,6 @@ window.Kilo3D = {
   },
   setView(preset) {
     if (preset === 'flip') {
-      // Compute true current camera azimuth from live camera vector (works after manual dragging!)
       const rel = camera.position.clone().sub(controls.target);
       const liveTheta = Math.atan2(rel.x, rel.z);
       const targetPreset = Math.abs(liveTheta) < (Math.PI * 0.5) ? 'back' : 'front';
@@ -502,11 +553,7 @@ window.Kilo3D = {
 
 async function init() {
   try {
-    const [dbResp, gltf] = await Promise.all([
-      fetch('./muscles_ru.json').then((r) => r.json()),
-      new GLTFLoader().loadAsync('./body.glb'),
-    ]);
-    muscleDb = dbResp;
+    muscleDb = await fetch('./muscles_ru.json').then((r) => r.json());
     const lutTex = buildPartLookupTexture(muscleDb.parts);
 
     shaderMat = new THREE.ShaderMaterial({
@@ -525,32 +572,7 @@ async function init() {
       },
     });
 
-    gltf.scene.traverse((obj) => {
-      if (obj.isMesh && !bodyMesh) {
-        bodyMesh = obj;
-        const g = obj.geometry;
-        const partAttr = g.getAttribute('_part_id') || g.getAttribute('_PART_ID');
-        const fiberAttr = g.getAttribute('_fiber') || g.getAttribute('_FIBER');
-        const tendonAttr = g.getAttribute('_tendon') || g.getAttribute('_TENDON');
-
-        if (partAttr) g.setAttribute('aPartId', partAttr);
-        else g.setAttribute('aPartId', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-
-        if (fiberAttr) g.setAttribute('aFiber', fiberAttr);
-        else {
-          const fallback = new Float32Array(g.attributes.position.count * 3);
-          for (let i = 0; i < g.attributes.position.count; i++) fallback[i * 3 + 1] = 1.0;
-          g.setAttribute('aFiber', new THREE.BufferAttribute(fallback, 3));
-        }
-
-        if (tendonAttr) g.setAttribute('aTendon', tendonAttr);
-        else g.setAttribute('aTendon', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-
-        obj.material = shaderMat;
-      }
-    });
-
-    scene.add(gltf.scene);
+    await loadBodyModel(currentGender);
 
     if (pendingHeatmap) { applyHeatmap(pendingHeatmap); pendingHeatmap = null; }
     if (pendingSelection !== null) { window.Kilo3D.selectGroup(pendingSelection); pendingSelection = null; }
