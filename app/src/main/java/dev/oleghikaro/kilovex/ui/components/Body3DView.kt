@@ -61,6 +61,7 @@ fun Body3DView(
     isolateMode: Boolean,
     selectWholeGroup: Boolean = false,
     allowParentVerticalScroll: Boolean = false,
+    initialView: String = "front",
     cameraCommand: Pair<String, Int>?, // (preset: "front"|"back"|"flip"|"reset", nonce)
     onMuscleTapped: (TappedMuscle3D) -> Unit,
     onMuscleCleared: () -> Unit,
@@ -219,6 +220,13 @@ fun Body3DView(
     }
 
     // Trigger smooth camera preset transitions
+    LaunchedEffect(isReady, initialView) {
+        if (!isReady) return@LaunchedEffect
+        if (initialView == "back") {
+            webView.evaluateJavascript("window.Kilo3D && window.Kilo3D.setView('back');", null)
+        }
+    }
+
     LaunchedEffect(isReady, cameraCommand) {
         val cmd = cameraCommand ?: return@LaunchedEffect
         if (!isReady) return@LaunchedEffect

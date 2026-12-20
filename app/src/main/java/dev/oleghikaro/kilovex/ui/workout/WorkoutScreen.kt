@@ -126,6 +126,7 @@ fun WorkoutScreen(
     graph: AppGraph,
     onExploreMuscleExercises: (String) -> Unit = {},
     onAskAi: (String) -> Unit = {},
+    onOpenAiProgramWizard: () -> Unit = {},
     onToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -222,6 +223,10 @@ fun WorkoutScreen(
             defaultRestSec = defaultRestSec,
             onBack = { showPreWorkout = false },
             onCreateProgram = { programBuilderTarget = ProgramBuilderTarget.New },
+            onAskAiProgram = {
+                showPreWorkout = false
+                onOpenAiProgramWizard()
+            },
             onEditTemplate = { tpl ->
                 programBuilderTarget = if (tpl.programName.isNotBlank()) {
                     ProgramBuilderTarget.EditProgram(tpl.programName)
@@ -679,7 +684,10 @@ fun WorkoutScreen(
                 onAskAiBiomechanics = { target ->
                     activeDetailExercise = null
                     onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
-                }
+                },
+                allExercises = exercises,
+                allMuscleLinks = muscleLinks,
+                onSelectAnalog = { activeDetailExercise = it }
             )
         }
     }
@@ -847,48 +855,30 @@ private fun IdleWorkoutView(
                     )
                 }
 
+                // Frosted 7д | Крайняя toggle (duplicate '+' removed — '+ Программа' sits in dock)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0x990D121D))
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(20.dp))
+                        .padding(2.dp)
                 ) {
-                    // Frosted 7д | Крайняя toggle
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0x990D121D))
-                            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(20.dp))
-                            .padding(2.dp)
-                    ) {
-                        listOf("WEEK" to "7д", "LAST" to "Крайняя").forEach { (k, label) ->
-                            val sel = heatmapMode == k
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (sel) Color(0x33FFFFFF) else Color.Transparent)
-                                    .clickable { heatmapMode = k }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (sel) Color.White else KiloColors.TextSecondary
-                                )
-                            }
+                    listOf("WEEK" to "7д", "LAST" to "Крайняя").forEach { (k, label) ->
+                        val sel = heatmapMode == k
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (sel) Color(0x33FFFFFF) else Color.Transparent)
+                                .clickable { heatmapMode = k }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (sel) Color.White else KiloColors.TextSecondary
+                            )
                         }
-                    }
-
-                    // + New Template
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x990D121D))
-                            .border(1.dp, KiloColors.Hairline, CircleShape)
-                            .clickable { onNewTemplate() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Add, "Новый шаблон", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1138,13 +1128,6 @@ private fun IdleWorkoutView(
                                     color = Color.Black.copy(alpha = 0.62f),
                                     maxLines = 1
                                 )
-                            } else {
-                                Text(
-                                    "Выбрать план или упражнения",
-                                    fontSize = 10.sp,
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    maxLines = 1
-                                )
                             }
                         }
                     }
@@ -1254,14 +1237,21 @@ private fun IdleWorkoutView(
                     }
                 }
 
-                // Compact Telemetry Strip (Whoop / Bevel vibe)
+                // Unified clean metric bar (replaces 3 separate boxed tiles)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF101521))
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TelemetryTile("СТРИК", "$streakDays дн", KiloColors.Crimson, Modifier.weight(1f))
-                    TelemetryTile("ТОННАЖ 7Д", "${TrainingMath.formatWeight(weeklyVolume / 1000.0)} т", KiloColors.Sky, Modifier.weight(1f))
-                    TelemetryTile("МЫШЦЫ", "$loadedCount/18", KiloColors.Mint, Modifier.weight(1f))
+                    InlineMetric("СТРИК", "$streakDays дн", KiloColors.Crimson, Modifier.weight(1f))
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(KiloColors.Hairline))
+                    InlineMetric("ТОННАЖ 7Д", "${TrainingMath.formatWeight(weeklyVolume / 1000.0)} т", KiloColors.Sky, Modifier.weight(1f))
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(KiloColors.Hairline))
+                    InlineMetric("МЫШЦЫ", "$loadedCount/18", KiloColors.Mint, Modifier.weight(1f))
                 }
             }
         }
@@ -1325,7 +1315,10 @@ private fun IdleWorkoutView(
                 onAskAiBiomechanics = { target ->
                     detailExercise = null
                     onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
-                }
+                },
+                allExercises = exercises,
+                allMuscleLinks = muscleLinks,
+                onSelectAnalog = { detailExercise = it }
             )
         }
     }
@@ -1360,13 +1353,9 @@ private fun MiniLegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun TelemetryTile(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+private fun InlineMetric(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(KiloColors.Card)
-            .border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)

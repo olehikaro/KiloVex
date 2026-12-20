@@ -26,7 +26,7 @@ class AppGraph(app: Application) {
 
     init {
         appScope.launch {
-            db.ensureSeeded()
+            db.ensureSeeded(app)
             if (!prefs.didCleanStarterTemplates()) {
                 db.templateDao().deleteByExactNames(dev.oleghikaro.kilovex.data.SeedData.legacyStarterTemplateNames)
                 prefs.markStarterTemplatesCleaned()

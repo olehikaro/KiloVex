@@ -1,6 +1,7 @@
 package dev.oleghikaro.kilovex
 
 import dev.oleghikaro.kilovex.ai.AiExerciseProposal
+import dev.oleghikaro.kilovex.ai.AiProgramProposal
 import dev.oleghikaro.kilovex.ai.AiTemplateProposal
 import dev.oleghikaro.kilovex.ai.ContextBuilder
 import dev.oleghikaro.kilovex.ai.GeminiClient
@@ -190,5 +191,78 @@ class TrainingMathTest {
         // Wraps strictly within the same program ("PPL") instead of jumping to standalone "Фулбоди"
         assertEquals(1L, TrainingMath.pickNextTemplateId(tpls, 3L))
         assertNull(TrainingMath.pickNextTemplateId(emptyList(), null))
+    }
+
+    @Test
+    fun aiProgramProposal_jsonRoundTrip() {
+        val prog = AiProgramProposal(
+            programName = "Домашний сплит",
+            description = "Без инвентаря",
+            days = listOf(
+                AiTemplateProposal("День 1 — Верх", "Грудь и спина", listOf(AiExerciseProposal("Отжимания от пола", 3, 12, 15, 60))),
+                AiTemplateProposal("День 2 — Низ", "Ноги и кор", listOf(AiExerciseProposal("Приседания со своим весом", 4, 15, 20, 60)))
+            )
+        )
+        val json = prog.toJson()
+        val parsed = AiProgramProposal.fromJson(json)
+        assertNotNull(parsed)
+        assertEquals("Домашний сплит", parsed!!.programName)
+        assertEquals(2, parsed.days.size)
+        assertEquals("Приседания со своим весом", parsed.days[1].exercises.first().name)
+        // Legacy single-template JSON must NOT parse as a multi-day program
+        assertNull(AiProgramProposal.fromJson(prog.days.first().toJson()))
+    }
+
+    @Test
+    fun extractProposalFromText_rescuesFencedProgramAndTemplateJsonAndLeavesPlainText() {
+        val fencedProgram = """
+            ```json
+            {
+              "programName": "Волейбол: Вертикальный прыжок и рельеф",
+              "description": "Сплит на 3 дня",
+              "days": [
+                {
+                  "name": "День 1: Взрывная мощность",
+                  "description": "Сила ног",
+                  "exercises": [
+                    { "name": "Прыжки на тумбу", "sets": 4, "repsMin": 5, "repsMax": 5, "restSeconds": 120 }
+                  ]
+                }
+              ]
+            }
+            ```
+        """.trimIndent()
+        val extProg = GeminiClient.extractProposalFromText(fencedProgram)
+        assertNotNull(extProg.proposalJson)
+        assertFalse(extProg.cleanText.contains("```"))
+        assertFalse(extProg.cleanText.contains("programName"))
+        val parsedProg = AiProgramProposal.fromJson(extProg.proposalJson!!)
+        assertNotNull(parsedProg)
+        assertEquals("Волейбол: Вертикальный прыжок и рельеф", parsedProg!!.programName)
+        assertEquals(1, parsedProg.days.size)
+
+        val fencedTpl = """
+            Вот план:
+            ```json
+            {
+              "name": "Плечи дома",
+              "description": "Гантели",
+              "exercises": [
+                { "name": "Махи в стороны", "sets": 4, "repsMin": 12, "repsMax": 15, "restSeconds": 60 }
+              ]
+            }
+            ```
+        """.trimIndent()
+        val extTpl = GeminiClient.extractProposalFromText(fencedTpl)
+        assertNotNull(extTpl.proposalJson)
+        assertFalse(extTpl.cleanText.contains("exercises"))
+        val parsedTpl = AiTemplateProposal.fromJson(extTpl.proposalJson!!)
+        assertNotNull(parsedTpl)
+        assertEquals("Плечи дома", parsedTpl!!.name)
+
+        val plain = "Работай в диапазоне RIR 1-2 и отдыхай по 2 минуты."
+        val extPlain = GeminiClient.extractProposalFromText(plain)
+        assertNull(extPlain.proposalJson)
+        assertEquals(plain, extPlain.cleanText)
     }
 }

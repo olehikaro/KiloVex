@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -75,6 +77,7 @@ fun PreWorkoutScreen(
     defaultRestSec: Int,
     onBack: () -> Unit,
     onCreateProgram: () -> Unit,
+    onAskAiProgram: () -> Unit = {},
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onStartWorkout: (
         title: String,
@@ -154,7 +157,7 @@ fun PreWorkoutScreen(
             .fillMaxSize()
             .background(KiloColors.AmoledBlack)
     ) {
-        // Header (timer has NOT started yet!)
+        // Clean minimal Header (timer starts ONLY after tapping «Начать»)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,24 +173,23 @@ fun PreWorkoutScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color.White)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("План на сегодня", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text("Таймер — после нажатия «Начать»", fontSize = 11.sp, color = KiloColors.TextMuted, maxLines = 1)
-                }
+                Text("Тренировка", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Spacer(Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(KiloColors.CardElevated)
-                    .border(1.dp, KiloColors.Hairline, RoundedCornerShape(10.dp))
-                    .clickable { onCreateProgram() }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                Text("Программа", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, softWrap = false)
+            if (templates.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KiloColors.CardElevated)
+                        .border(1.dp, KiloColors.Hairline, RoundedCornerShape(10.dp))
+                        .clickable { onCreateProgram() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Text("Программа", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, softWrap = false)
+                }
             }
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
@@ -197,66 +199,75 @@ fun PreWorkoutScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Program selector chips
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ВЫБЕРИ ПРОГРАММУ ИЛИ ПЛАН", style = KiloColors.SectionCaps)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        programNames.forEach { pName ->
-                            val act = selectedGroupKey == pName
-                            GroupChip(pName, act) {
-                                selectedGroupKey = pName
-                                val firstDay = templates
-                                    .filter { it.programName == pName }
-                                    .sortedWith(compareBy({ it.dayOrder }, { it.id }))
-                                val rec = firstDay.firstOrNull { it.id == recommendedTemplateId } ?: firstDay.firstOrNull()
-                                loadTemplate(rec?.id)
+            // Program selector chips OR compact 2-button action row when empty
+            if (templates.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ПРОГРАММА", style = KiloColors.SectionCaps)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            programNames.forEach { pName ->
+                                val act = selectedGroupKey == pName
+                                GroupChip(pName, act) {
+                                    selectedGroupKey = pName
+                                    val firstDay = templates
+                                        .filter { it.programName == pName }
+                                        .sortedWith(compareBy({ it.dayOrder }, { it.id }))
+                                    val rec = firstDay.firstOrNull { it.id == recommendedTemplateId } ?: firstDay.firstOrNull()
+                                    loadTemplate(rec?.id)
+                                }
                             }
-                        }
-                        if (standaloneTemplates.isNotEmpty()) {
-                            GroupChip("Мои планы", selectedGroupKey == GROUP_STANDALONE) {
-                                selectedGroupKey = GROUP_STANDALONE
-                                val rec = standaloneTemplates.firstOrNull { it.id == recommendedTemplateId } ?: standaloneTemplates.firstOrNull()
-                                loadTemplate(rec?.id)
+                            if (standaloneTemplates.isNotEmpty()) {
+                                GroupChip("Мои планы", selectedGroupKey == GROUP_STANDALONE) {
+                                    selectedGroupKey = GROUP_STANDALONE
+                                    val rec = standaloneTemplates.firstOrNull { it.id == recommendedTemplateId } ?: standaloneTemplates.firstOrNull()
+                                    loadTemplate(rec?.id)
+                                }
                             }
-                        }
-                        GroupChip("Свободная", selectedGroupKey == GROUP_FREE) {
-                            selectedGroupKey = GROUP_FREE
-                            loadTemplate(null)
+                            GroupChip("Свободная", selectedGroupKey == GROUP_FREE) {
+                                selectedGroupKey = GROUP_FREE
+                                loadTemplate(null)
+                            }
                         }
                     }
                 }
-            }
-
-            // Empty onboarding when user has no programs yet
-            if (templates.isEmpty()) {
+            } else {
                 item {
-                    Surface(
-                        color = KiloColors.Card,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(KiloColors.Card)
+                                .border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                                .clickable { onCreateProgram() }
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("У тебя пока нет программ", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
-                            Text(
-                                "Создай программу из нескольких дней (например: Верх / Низ или PPL) или просто добавь упражнения на сегодня.",
-                                fontSize = 13.sp,
-                                color = KiloColors.TextSecondary
-                            )
-                            TextButton(
-                                onClick = onCreateProgram,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Icon(Icons.Default.Add, null, tint = KiloColors.Crimson, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Создать первую программу", color = KiloColors.Crimson, fontWeight = FontWeight.SemiBold)
-                            }
+                            Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Создать программу", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x1856D8F8))
+                                .border(1.dp, Color(0x4D56D8F8), RoundedCornerShape(14.dp))
+                                .clickable { onAskAiProgram() }
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFF56D8F8), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Подобрать с ИИ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF56D8F8), maxLines = 1)
                         }
                     }
                 }
@@ -341,29 +352,30 @@ fun PreWorkoutScreen(
                 }
             }
 
-            // Today's queue header
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (planned.isEmpty()) "УПРАЖНЕНИЯ НА СЕГОДНЯ"
-                        else "УПРАЖНЕНИЯ · ${planned.size} упр · $totalSets подх · ~$estMinutes мин",
-                        style = KiloColors.SectionCaps
-                    )
-                    if (isModified) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { loadTemplate(selectedTemplateId) }
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, null, tint = Color(0xFF56D8F8), modifier = Modifier.size(14.dp))
-                            Text("Сброс", fontSize = 11.sp, color = Color(0xFF56D8F8))
+            // Today's queue header (only when there are exercises)
+            if (planned.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${planned.size} упр · $totalSets подх · ~$estMinutes мин",
+                            style = KiloColors.SectionCaps
+                        )
+                        if (isModified) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { loadTemplate(selectedTemplateId) }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, null, tint = Color(0xFF56D8F8), modifier = Modifier.size(14.dp))
+                                Text("Сброс", fontSize = 11.sp, color = Color(0xFF56D8F8))
+                            }
                         }
                     }
                 }
@@ -371,23 +383,22 @@ fun PreWorkoutScreen(
 
             if (planned.isEmpty()) {
                 item {
-                    Surface(
-                        color = KiloColors.Card,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(14.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text("Список упражнений пуст", fontWeight = FontWeight.SemiBold, color = Color.White)
-                            Text(
-                                "Выбери план выше или добавь упражнения по категориям мышц — их можно менять местами до старта.",
-                                fontSize = 12.sp,
-                                color = KiloColors.TextMuted
-                            )
-                        }
+                        Icon(
+                            Icons.Default.FitnessCenter,
+                            null,
+                            tint = KiloColors.TextMuted.copy(alpha = 0.5f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            "Добавь упражнения на сегодня",
+                            fontSize = 14.sp,
+                            color = KiloColors.TextMuted
+                        )
                     }
                 }
             } else {
@@ -410,17 +421,17 @@ fun PreWorkoutScreen(
                         onRemove = { planned.removeAt(idx) }
                     )
                 }
-            }
 
-            item {
-                FilledTonalButton(
-                    onClick = { showPicker = true },
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Добавить упражнения (по категориям)", fontWeight = FontWeight.SemiBold)
+                item {
+                    FilledTonalButton(
+                        onClick = { showPicker = true },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Добавить упражнение", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
                 }
             }
 
@@ -486,7 +497,7 @@ fun PreWorkoutScreen(
                     onClick = { onStartWorkout("Свободная тренировка", null, emptyList(), false) },
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    Text("Начать пустую без плана", fontSize = 12.sp, color = KiloColors.TextMuted)
+                    Text("Начать без плана", fontSize = 12.sp, color = KiloColors.TextMuted)
                 }
             }
         }

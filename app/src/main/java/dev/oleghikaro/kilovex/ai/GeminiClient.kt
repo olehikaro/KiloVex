@@ -77,11 +77,48 @@ data class AiExerciseProposal(
     val restSeconds: Int
 )
 
+data class AiProgramProposal(
+    val programName: String,
+    val description: String,
+    val days: List<AiTemplateProposal>
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("kind", "program")
+        put("programName", programName)
+        put("description", description)
+        put("days", JSONArray().apply {
+            days.forEach { d -> put(JSONObject(d.toJson())) }
+        })
+    }.toString()
+
+    companion object {
+        fun fromJson(json: String): AiProgramProposal? = runCatching {
+            val o = JSONObject(json)
+            if (o.optString("kind") != "program") return null
+            val arr = o.optJSONArray("days") ?: return null
+            val days = buildList {
+                for (i in 0 until arr.length()) {
+                    AiTemplateProposal.fromJson(arr.getJSONObject(i).toString())?.let { add(it) }
+                }
+            }
+            if (days.isEmpty()) null
+            else AiProgramProposal(
+                programName = o.optString("programName", "Программа от ИИ"),
+                description = o.optString("description", "Создано ИИ-тренером KiloVex"),
+                days = days
+            )
+        }.getOrNull()
+    }
+}
+
 sealed class GeminiStreamEvent {
     data class TextDelta(val text: String) : GeminiStreamEvent()
     data class ProposedTemplate(val proposal: AiTemplateProposal) : GeminiStreamEvent()
+    data class ProposedProgram(val program: AiProgramProposal) : GeminiStreamEvent()
     data class Error(val message: String) : GeminiStreamEvent()
 }
+
+data class ExtractedAiReply(val cleanText: String, val proposalJson: String?)
 
 class GeminiClient(private val context: Context) {
     private val http = OkHttpClient.Builder()
@@ -100,7 +137,10 @@ class GeminiClient(private val context: Context) {
         Ты — спортивный физиолог и силовой тренер внутри приложения KiloVex.
         Отвечай на русском языке кратко, чётко и по делу, опираясь на научные принципы гипертрофии/силы и конкретные цифры из контекста пользователя.
         Используй понятное форматирование (короткие списки, жирный шрифт для ключевых выводов). Не пиши воду.
-        Когда пользователь просит составить тренировку, программу или план на день, обязательно вызови инструмент create_workout_template с конкретными упражнениями на русском языке, подходами, диапазоном повторений и отдыхом, а в тексте кратко объясни выбор.
+        Когда пользователь просит составить тренировку или подборку упражнений на 1 день — обязательно вызови инструмент create_workout_template с конкретными упражнениями на русском языке, подходами, диапазоном повторений и отдыхом.
+        Когда пользователь просит составить полноценную программу/сплит на несколько дней (2–6 дней, PPL, Верх/Низ, домашняя программа и т.п.) — обязательно вызови create_workout_program со всеми днями и упражнениями, учитывая указанный пользователем инвентарь (зал, гантели, гиря, резинки, свой вес без инвентаря).
+        В тексте кратко объясни структуру и почему выбраны именно эти упражнения.
+        НИКОГДА не выводи JSON, код или блоки ```json в тексте ответа — для составления тренировки или программы ВСЕГДА вызывай инструмент create_workout_template или create_workout_program.
     """.trimIndent()
 
     suspend fun testApiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
@@ -194,7 +234,12 @@ class GeminiClient(private val context: Context) {
             })
             put("contents", contents)
             put("tools", JSONArray().put(JSONObject().apply {
-                put("functionDeclarations", JSONArray().put(templateToolDeclaration()))
+                put(
+                    "functionDeclarations",
+                    JSONArray()
+                        .put(templateToolDeclaration())
+                        .put(programToolDeclaration())
+                )
             }))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.6)
@@ -256,12 +301,22 @@ class GeminiClient(private val context: Context) {
                                 }
                                 if (part.has("functionCall")) {
                                     val fc = part.getJSONObject("functionCall")
-                                    if (fc.optString("name") == "create_workout_template") {
-                                        val args = fc.optJSONObject("args") ?: continue
-                                        parseProposal(args)?.let {
-                                            emittedAnything = true
-                                            preferredWorkingModel = model
-                                            emit(GeminiStreamEvent.ProposedTemplate(it))
+                                    val fnName = fc.optString("name")
+                                    val args = fc.optJSONObject("args") ?: continue
+                                    when (fnName) {
+                                        "create_workout_template" -> {
+                                            parseProposal(args)?.let {
+                                                emittedAnything = true
+                                                preferredWorkingModel = model
+                                                emit(GeminiStreamEvent.ProposedTemplate(it))
+                                            }
+                                        }
+                                        "create_workout_program" -> {
+                                            parseProgramProposal(args)?.let {
+                                                emittedAnything = true
+                                                preferredWorkingModel = model
+                                                emit(GeminiStreamEvent.ProposedProgram(it))
+                                            }
                                         }
                                     }
                                 }
@@ -343,26 +398,21 @@ class GeminiClient(private val context: Context) {
         JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
     }.getOrDefault("")
 
-    private fun parseProposal(args: JSONObject): AiTemplateProposal? {
-        val name = args.optString("name").ifBlank { return null }
-        val desc = args.optString("description", "План от ИИ-тренера")
-        val arr = args.optJSONArray("exercises") ?: return null
-        val list = buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val exName = o.optString("name").ifBlank { continue }
-                add(
-                    AiExerciseProposal(
-                        name = exName,
-                        sets = o.optInt("sets", 3).coerceIn(1, 10),
-                        repsMin = o.optInt("repsMin", 8).coerceIn(1, 50),
-                        repsMax = o.optInt("repsMax", 12).coerceIn(1, 60),
-                        restSeconds = o.optInt("restSeconds", 90).coerceIn(30, 300)
-                    )
-                )
-            }
-        }
-        return if (list.isEmpty()) null else AiTemplateProposal(name, desc, list)
+    private fun programToolDeclaration(): JSONObject = JSONObject().apply {
+        put("name", "create_workout_program")
+        put("description", "Создаёт полноценную программу тренировок из нескольких дней (сплит), которую пользователь сможет сохранить в один тап")
+        put("parameters", JSONObject().apply {
+            put("type", "OBJECT")
+            put("properties", JSONObject().apply {
+                put("programName", JSONObject().put("type", "STRING").put("description", "Название программы (напр. PPL 3 дня или Домашний сплит)"))
+                put("description", JSONObject().put("type", "STRING").put("description", "Краткое описание программы и инвентаря"))
+                put("days", JSONObject().apply {
+                    put("type", "ARRAY")
+                    put("items", templateToolDeclaration().getJSONObject("parameters"))
+                })
+            })
+            put("required", JSONArray().put("programName").put("days"))
+        })
     }
 
     private fun templateToolDeclaration(): JSONObject = JSONObject().apply {
@@ -440,6 +490,163 @@ class GeminiClient(private val context: Context) {
             "embedding", "imagen", "veo", "tts", "audio", "image",
             "aqa", "lyria", "robotics", "computer-use", "gemma", "learnlm", "bisheng"
         )
+
+        private val FENCED_BLOCK_REGEX = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+
+        fun parseProposal(args: JSONObject): AiTemplateProposal? {
+            val name = args.optString("name").ifBlank { return null }
+            val desc = args.optString("description", "План от ИИ-тренера")
+            val arr = args.optJSONArray("exercises") ?: return null
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val exName = o.optString("name").ifBlank { continue }
+                    add(
+                        AiExerciseProposal(
+                            name = exName,
+                            sets = o.optInt("sets", 3).coerceIn(1, 10),
+                            repsMin = o.optInt("repsMin", 8).coerceIn(1, 50),
+                            repsMax = o.optInt("repsMax", 12).coerceIn(1, 60),
+                            restSeconds = o.optInt("restSeconds", 90).coerceIn(30, 300)
+                        )
+                    )
+                }
+            }
+            return if (list.isEmpty()) null else AiTemplateProposal(name, desc, list)
+        }
+
+        fun parseProgramProposal(args: JSONObject): AiProgramProposal? {
+            val progName = args.optString("programName").ifBlank { args.optString("name") }.ifBlank { "Программа от ИИ" }
+            val desc = args.optString("description", "Программа от ИИ-тренера")
+            val daysArr = args.optJSONArray("days") ?: return null
+            val days = buildList {
+                for (i in 0 until daysArr.length()) {
+                    val dayObj = daysArr.optJSONObject(i) ?: continue
+                    parseProposal(dayObj)?.let { add(it) }
+                }
+            }
+            return if (days.isEmpty()) null else AiProgramProposal(progName, desc, days)
+        }
+
+        fun containsRawJsonDraft(text: String): Boolean {
+            if (text.contains("```json", ignoreCase = true)) return true
+            if (text.contains("\"programName\"") || text.contains("\"exercises\"")) return true
+            return false
+        }
+
+        fun extractProposalFromText(rawText: String): ExtractedAiReply {
+            var proposalJson: String? = null
+            var isProgram = false
+            var working = rawText
+
+            val fencedMatches = FENCED_BLOCK_REGEX.findAll(rawText).toList()
+            val strippedRanges = mutableListOf<IntRange>()
+            for (m in fencedMatches) {
+                val inner = m.groupValues[1].trim()
+                val parsedObj = runCatching { JSONObject(inner) }.getOrNull() ?: continue
+                val prog = if (parsedObj.has("days")) parseProgramProposal(parsedObj) else null
+                val tpl = if (prog == null && parsedObj.has("exercises")) parseProposal(parsedObj) else null
+                if (prog != null || tpl != null) {
+                    strippedRanges.add(m.range)
+                    if (proposalJson == null) {
+                        if (prog != null) {
+                            proposalJson = prog.toJson()
+                            isProgram = true
+                        } else if (tpl != null) {
+                            proposalJson = tpl.toJson()
+                        }
+                    }
+                }
+            }
+
+            if (strippedRanges.isNotEmpty()) {
+                val sb = StringBuilder()
+                var cursor = 0
+                for (r in strippedRanges) {
+                    if (r.first > cursor) sb.append(rawText.substring(cursor, r.first))
+                    cursor = r.last + 1
+                }
+                if (cursor < rawText.length) sb.append(rawText.substring(cursor))
+                working = sb.toString()
+            } else if (rawText.contains("\"days\"") || rawText.contains("\"exercises\"")) {
+                val objRange = findBalancedJsonObject(rawText)
+                if (objRange != null) {
+                    val jsonStr = rawText.substring(objRange.first, objRange.last + 1)
+                    val parsedObj = runCatching { JSONObject(jsonStr) }.getOrNull()
+                    if (parsedObj != null) {
+                        val prog = if (parsedObj.has("days")) parseProgramProposal(parsedObj) else null
+                        val tpl = if (prog == null && parsedObj.has("exercises")) parseProposal(parsedObj) else null
+                        if (prog != null || tpl != null) {
+                            proposalJson = prog?.toJson() ?: tpl?.toJson()
+                            isProgram = prog != null
+                            working = (rawText.substring(0, objRange.first) + rawText.substring(objRange.last + 1))
+                        }
+                    }
+                }
+            }
+
+            // Also strip any dangling fence if JSON extraction succeeded
+            if (proposalJson != null) {
+                working = working
+                    .replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace("```", "")
+            }
+
+            val normalized = working
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+
+            val isDanglingIntro = normalized.isBlank() || (
+                proposalJson != null && normalized.length < 48 &&
+                    (normalized.endsWith(":") || normalized.contains("json", ignoreCase = true))
+                )
+
+            val finalText = when {
+                isDanglingIntro && isProgram -> "Собрал программу под твои цели — нажми кнопку ниже, чтобы сохранить её в «Тренировки»."
+                isDanglingIntro && proposalJson != null -> "Собрал тренировку — нажми «Применить план» ниже."
+                else -> normalized
+            }
+            return ExtractedAiReply(cleanText = finalText, proposalJson = proposalJson)
+        }
+
+        private fun findBalancedJsonObject(text: String): IntRange? {
+            var idx = text.indexOf('{')
+            while (idx >= 0) {
+                var depth = 0
+                var inStr = false
+                var esc = false
+                for (i in idx until text.length) {
+                    val ch = text[i]
+                    if (esc) {
+                        esc = false
+                        continue
+                    }
+                    if (ch == '\\' && inStr) {
+                        esc = true
+                        continue
+                    }
+                    if (ch == '"') {
+                        inStr = !inStr
+                        continue
+                    }
+                    if (!inStr) {
+                        if (ch == '{') depth++
+                        else if (ch == '}') {
+                            depth--
+                            if (depth == 0) {
+                                val candidate = text.substring(idx, i + 1)
+                                if (candidate.contains("\"days\"") || candidate.contains("\"exercises\"")) {
+                                    return idx..i
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
+                idx = text.indexOf('{', idx + 1)
+            }
+            return null
+        }
 
         /**
          * Filters non-chat models and ranks newest modern Gemini 3.x / 4.x models first,

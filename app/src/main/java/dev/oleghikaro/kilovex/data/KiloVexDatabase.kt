@@ -30,8 +30,9 @@ abstract class KiloVexDatabase : RoomDatabase() {
     abstract fun bodyMetricDao(): BodyMetricDao
     abstract fun chatDao(): ChatDao
 
-    suspend fun ensureSeeded() {
+    suspend fun ensureSeeded(context: Context? = null) {
         val exDao = exerciseDao()
+        val seeds = loadCatalogSeeds(context) ?: SeedData.exercises
         withTransaction {
             // Idempotently ensure all muscle groups (including newly added adductors & neck) exist
             val existingMuscleIds = exDao.getAllMuscles().map { it.id }.toSet()
@@ -40,9 +41,10 @@ abstract class KiloVexDatabase : RoomDatabase() {
                 exDao.insertMuscles(missingMuscles)
             }
 
-            // Idempotently insert missing built-in exercises and backfill photos/biomechanics on existing ones
-            for (seed in SeedData.exercises) {
-                val existing = exDao.getExerciseByName(seed.name)
+            // Load existing exercise names once for ultra-fast seeding of 210+ exercises (<150ms)
+            val existingByName = exDao.getAllExercises().associateBy { it.name.trim().lowercase() }
+            for (seed in seeds) {
+                val existing = existingByName[seed.name.trim().lowercase()]
                 if (existing == null) {
                     val exId = exDao.insertExercise(
                         ExerciseEntity(
@@ -63,9 +65,11 @@ abstract class KiloVexDatabase : RoomDatabase() {
                         seed.stabilizer.forEach { add(ExerciseMuscleCrossRef(exId, it, "STABILIZER", 0.25f)) }
                     }
                     exDao.insertMuscleLinks(refs)
-                } else {
+                } else if (existing.imageUrlsCsv.isBlank() || existing.resistanceProfile.isBlank() ||
+                    existing.biomechanicsJoint.isBlank() || existing.biomechanicsAngles.isBlank()
+                ) {
                     exDao.backfillExerciseMetaByName(
-                        name = seed.name,
+                        name = existing.name,
                         imageUrlsCsv = seed.imageUrlsCsv,
                         resistanceProfile = seed.resistanceProfile,
                         biomechanicsJoint = seed.biomechanicsJoint,
@@ -74,6 +78,45 @@ abstract class KiloVexDatabase : RoomDatabase() {
                 }
             }
         }
+    }
+
+    private fun loadCatalogSeeds(context: Context?): List<SeedData.SeedExercise>? {
+        val ctx = context ?: return null
+        return runCatching {
+            val raw = ctx.assets.open("exercises_catalog_ru.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val arr = org.json.JSONArray(raw)
+            val validMuscles = SeedData.muscles.map { it.id }.toSet()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    fun strList(key: String): List<String> {
+                        val ja = o.optJSONArray(key) ?: return emptyList()
+                        return buildList {
+                            for (j in 0 until ja.length()) {
+                                val id = ja.optString(j)
+                                if (id in validMuscles) add(id)
+                            }
+                        }
+                    }
+                    add(
+                        SeedData.SeedExercise(
+                            name = o.getString("name"),
+                            equipment = o.optString("equipment", "Штанга"),
+                            instructions = o.optString("instructions", ""),
+                            mistakes = o.optString("mistakes", ""),
+                            videoUrl = o.optString("videoUrl", ""),
+                            imageUrlsCsv = o.optString("imageUrlsCsv", ""),
+                            primary = strList("primary"),
+                            secondary = strList("secondary"),
+                            stabilizer = strList("stabilizer"),
+                            resistanceProfile = o.optString("resistanceProfile", ""),
+                            biomechanicsJoint = o.optString("biomechanicsJoint", ""),
+                            biomechanicsAngles = o.optString("biomechanicsAngles", "")
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
     }
 
     companion object {

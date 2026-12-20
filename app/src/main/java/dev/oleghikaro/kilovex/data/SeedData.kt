@@ -786,7 +786,7 @@ object SeedData {
         )
     )
 
-    val equipmentFilters = listOf("Все", "Штанга", "Гантели", "Тренажёр", "Блок", "Свой вес")
+    val equipmentFilters = listOf("Все", "Штанга", "Гантели", "Тренажёр", "Блок", "Свой вес", "Гиря", "Резинка")
 
     // Exact names of previously pre-seeded templates so existing installs can clean them up once.
     val legacyStarterTemplateNames = listOf(

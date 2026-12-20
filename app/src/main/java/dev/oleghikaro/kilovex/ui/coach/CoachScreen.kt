@@ -32,14 +32,16 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,8 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.oleghikaro.kilovex.AppGraph
+import dev.oleghikaro.kilovex.ai.AiProgramProposal
 import dev.oleghikaro.kilovex.ai.AiTemplateProposal
 import dev.oleghikaro.kilovex.ai.ContextBuilder
+import dev.oleghikaro.kilovex.ai.GeminiClient
 import dev.oleghikaro.kilovex.ai.GeminiStreamEvent
 import dev.oleghikaro.kilovex.ai.TrainingContextSummary
 import dev.oleghikaro.kilovex.data.ChatMessageEntity
@@ -74,14 +78,9 @@ import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-private val QUICK_PROMPTS = listOf(
-    "Проанализируй мою последнюю тренировку",
-    "Какие мышцы я недогрузил на этой неделе?",
-    "Где у меня застой и как его пробить?",
-    "Собери тренировку на спину на 45 минут"
-)
 
 @Composable
 fun CoachScreen(
@@ -89,7 +88,9 @@ fun CoachScreen(
     onOpenSettings: () -> Unit,
     onMessageToast: (String) -> Unit,
     initialPrompt: String? = null,
-    onConsumeInitialPrompt: () -> Unit = {}
+    onConsumeInitialPrompt: () -> Unit = {},
+    openProgramWizardInitially: Boolean = false,
+    onConsumeOpenWizard: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val messages by graph.db.chatDao().observeMessages().collectAsState(initial = emptyList())
@@ -100,8 +101,10 @@ fun CoachScreen(
     var attachedImageUri by remember { mutableStateOf<String?>(null) }
     var isStreaming by remember { mutableStateOf(false) }
     var streamingText by remember { mutableStateOf("") }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var contextPreview by remember { mutableStateOf<TrainingContextSummary?>(null) }
     var showContextDialog by remember { mutableStateOf(false) }
+    var showProgramWizard by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -110,6 +113,13 @@ fun CoachScreen(
 
     LaunchedEffect(profile, messages.size) {
         contextPreview = ContextBuilder.build(graph.db, profile)
+    }
+
+    LaunchedEffect(openProgramWizardInitially) {
+        if (openProgramWizardInitially) {
+            onConsumeOpenWizard()
+            showProgramWizard = true
+        }
     }
 
     LaunchedEffect(messages.size, streamingText) {
@@ -132,60 +142,71 @@ fun CoachScreen(
         isStreaming = true
         streamingText = ""
 
-        scope.launch {
-            val historySnapshot = messages
-            graph.db.chatDao().insert(
-                ChatMessageEntity(
-                    role = "user",
-                    text = text,
-                    timestamp = System.currentTimeMillis(),
-                    imageUri = img
+        activeJob = scope.launch {
+            try {
+                val historySnapshot = messages
+                graph.db.chatDao().insert(
+                    ChatMessageEntity(
+                        role = "user",
+                        text = text,
+                        timestamp = System.currentTimeMillis(),
+                        imageUri = img
+                    )
                 )
-            )
-            val ctx = ContextBuilder.build(graph.db, profile)
-            contextPreview = ctx
-            var fullReply = ""
-            var proposalJson: String? = null
-            var errorText: String? = null
+                val ctx = ContextBuilder.build(graph.db, profile)
+                contextPreview = ctx
+                var fullReply = ""
+                var proposalJson: String? = null
+                var errorText: String? = null
 
-            graph.gemini.streamChat(
-                apiKey = graph.prefs.getApiKey(),
-                contextSummary = ctx.text,
-                history = historySnapshot,
-                userText = text,
-                imageUri = img
-            ).collect { ev ->
-                when (ev) {
-                    is GeminiStreamEvent.TextDelta -> {
-                        fullReply += ev.text
-                        streamingText = fullReply
-                    }
-                    is GeminiStreamEvent.ProposedTemplate -> {
-                        proposalJson = ev.proposal.toJson()
-                    }
-                    is GeminiStreamEvent.Error -> {
-                        errorText = ev.message
+                graph.gemini.streamChat(
+                    apiKey = graph.prefs.getApiKey(),
+                    contextSummary = ctx.text,
+                    history = historySnapshot,
+                    userText = text,
+                    imageUri = img
+                ).collect { ev ->
+                    when (ev) {
+                        is GeminiStreamEvent.TextDelta -> {
+                            fullReply += ev.text
+                            streamingText = fullReply
+                        }
+                        is GeminiStreamEvent.ProposedTemplate -> {
+                            proposalJson = ev.proposal.toJson()
+                        }
+                        is GeminiStreamEvent.ProposedProgram -> {
+                            proposalJson = ev.program.toJson()
+                        }
+                        is GeminiStreamEvent.Error -> {
+                            errorText = ev.message
+                        }
                     }
                 }
-            }
 
-            val finalText = when {
-                errorText != null -> "⚠️ $errorText"
-                fullReply.isNotBlank() -> fullReply.trim()
-                proposalJson != null -> "Я подготовил для тебя структурированный план тренировки. Нажми **«Применить план»**, чтобы сохранить его в шаблоны."
-                else -> "Ответ пустой. Попробуй переформулировать запрос."
-            }
+                val extracted = if (errorText == null) GeminiClient.extractProposalFromText(fullReply) else null
+                val finalProposalJson = proposalJson ?: extracted?.proposalJson
+                val finalText = when {
+                    errorText != null -> "⚠️ $errorText"
+                    extracted != null && extracted.cleanText.isNotBlank() -> extracted.cleanText
+                    finalProposalJson != null -> "Собрал план — нажми кнопку ниже, чтобы сохранить его."
+                    else -> "Ответ пустой. Попробуй переформулировать запрос."
+                }
 
-            graph.db.chatDao().insert(
-                ChatMessageEntity(
-                    role = "model",
-                    text = finalText,
-                    timestamp = System.currentTimeMillis(),
-                    proposedTemplateJson = proposalJson
+                graph.db.chatDao().insert(
+                    ChatMessageEntity(
+                        role = "model",
+                        text = finalText,
+                        timestamp = System.currentTimeMillis(),
+                        proposedTemplateJson = finalProposalJson
+                    )
                 )
-            )
-            streamingText = ""
-            isStreaming = false
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                streamingText = ""
+                isStreaming = false
+                activeJob = null
+            }
         }
     }
 
@@ -202,64 +223,60 @@ fun CoachScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
-        // Header
+        // Minimal Header
         Surface(color = KiloColors.Surface) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson)
-                    Column {
-                        Text("ИИ-Тренер", style = MaterialTheme.typography.titleMedium)
+                    Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson, modifier = Modifier.size(20.dp))
+                    Text("ИИ-Тренер", style = MaterialTheme.typography.titleMedium)
+                    if (!hasApiKey) {
                         Text(
-                            if (hasApiKey) "Онлайн • автоподбор" else "Подключи API-ключ",
+                            "Нет ключа",
                             fontSize = 11.sp,
-                            color = if (hasApiKey) KiloColors.Mint else KiloColors.Amber
+                            color = KiloColors.Amber,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(KiloColors.Amber.copy(alpha = 0.14f))
+                                .clickable { onOpenSettings() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
-                IconButton(onClick = { scope.launch { graph.db.chatDao().clear() } }) {
-                    Icon(Icons.Default.DeleteSweep, "Очистить чат", tint = KiloColors.TextMuted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (contextPreview != null) {
+                        IconButton(onClick = { showContextDialog = true }) {
+                            Icon(Icons.Default.Info, "Контекст", tint = KiloColors.TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    IconButton(onClick = {
+                        activeJob?.cancel()
+                        activeJob = null
+                        isStreaming = false
+                        streamingText = ""
+                        scope.launch { graph.db.chatDao().clear() }
+                    }) {
+                        Icon(Icons.Default.DeleteSweep, "Очистить чат", tint = KiloColors.TextMuted)
+                    }
                 }
             }
         }
-
-        // Context pill
-        contextPreview?.let { ctx ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(KiloColors.Card)
-                    .border(1.dp, KiloColors.Border, RoundedCornerShape(10.dp))
-                    .clickable { showContextDialog = true }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Контекст: ${ctx.sessionCount} трен. • без нагрузки: ${ctx.untrainedMusclesCount} мышц",
-                    fontSize = 12.sp,
-                    color = KiloColors.TextSecondary
-                )
-                Text("Открыть", fontSize = 11.sp, color = KiloColors.Crimson, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
 
         if (!hasApiKey) {
             Surface(
-                color = KiloColors.Crimson.copy(alpha = 0.14f),
+                color = KiloColors.Crimson.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
                     .clickable { onOpenSettings() }
             ) {
                 Text(
-                    "🔑 Ключ Gemini API не указан. Нажми, чтобы подключить свой ключ (хранится зашифрованно на телефоне).",
+                    "Добавь бесплатный ключ Gemini в Профиле, чтобы включить тренера.",
                     fontSize = 12.sp,
                     color = KiloColors.TextPrimary,
                     modifier = Modifier.padding(12.dp)
@@ -274,21 +291,45 @@ fun CoachScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (messages.isEmpty() && streamingText.isEmpty()) {
+            if (messages.isEmpty() && !isStreaming) {
                 item {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson, modifier = Modifier.size(36.dp))
-                        Text("Zero Screenshots AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson, modifier = Modifier.size(34.dp))
+                        Text("Персональный тренер", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
                         Text(
-                            "Тренер автоматически видит твою историю весов, 7-дневную карту мышц, RPE и застой.",
+                            "Знает твои веса, объём и нагрузку мышц",
                             color = KiloColors.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            fontSize = 13.sp
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = { showProgramWizard = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF56D8F8), contentColor = Color.Black),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(0.82f)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Подобрать программу", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { sendPrompt("Проанализируй мою последнюю тренировку") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(0.82f)
+                        ) {
+                            Text("Разбор последней тренировки", fontSize = 13.sp, color = KiloColors.TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = { sendPrompt("Какие мышцы я недогрузил на этой неделе?") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(0.82f)
+                        ) {
+                            Text("Что недогружено на неделе?", fontSize = 13.sp, color = KiloColors.TextPrimary)
+                        }
                     }
                 }
             }
@@ -327,7 +368,50 @@ fun CoachScreen(
                                 WorkoutTemplateEntity(name = proposal.name, description = proposal.description),
                                 items
                             )
-                            onMessageToast("Шаблон «${proposal.name}» сохранён!")
+                            onMessageToast("План «${proposal.name}» сохранён!")
+                        }
+                    },
+                    onApplyProgram = { prog ->
+                        scope.launch {
+                            val existing = graph.db.exerciseDao().getAllExercises().toMutableList()
+                            val dayPayloads = prog.days.mapIndexed { dayIdx, day ->
+                                val tpl = WorkoutTemplateEntity(
+                                    name = day.name,
+                                    description = day.description,
+                                    programName = prog.programName,
+                                    dayOrder = dayIdx
+                                )
+                                val items = day.exercises.mapIndexed { idx, ep ->
+                                    val match = existing.firstOrNull {
+                                        it.name.equals(ep.name, ignoreCase = true) ||
+                                            it.name.contains(ep.name, ignoreCase = true) ||
+                                            ep.name.contains(it.name, ignoreCase = true)
+                                    }
+                                    val exId = if (match != null) match.id else {
+                                        val created = ExerciseEntity(
+                                            name = ep.name,
+                                            equipment = "Свой вес",
+                                            instructions = "Добавлено ИИ-тренером KiloVex",
+                                            isCustom = true
+                                        )
+                                        val newId = graph.db.exerciseDao().insertExercise(created)
+                                        existing.add(created.copy(id = newId))
+                                        newId
+                                    }
+                                    TemplateExerciseEntity(
+                                        templateId = 0,
+                                        exerciseId = exId,
+                                        sortOrder = idx,
+                                        targetSets = ep.sets,
+                                        targetRepsMin = ep.repsMin,
+                                        targetRepsMax = ep.repsMax,
+                                        restSeconds = ep.restSeconds
+                                    )
+                                }
+                                tpl to items
+                            }
+                            graph.db.templateDao().saveProgramDays(emptyList(), dayPayloads)
+                            onMessageToast("Программа «${prog.programName}» сохранена (${prog.days.size} дн.)!")
                         }
                     }
                 )
@@ -335,32 +419,23 @@ fun CoachScreen(
 
             if (isStreaming) {
                 item {
+                    val hidingRawJson = GeminiClient.containsRawJsonDraft(streamingText)
+                    val shownText = when {
+                        hidingRawJson -> "Собираю программу тренировок..."
+                        streamingText.isEmpty() -> "Думаю..."
+                        else -> streamingText
+                    }
                     ChatBubble(
                         message = ChatMessageEntity(
                             role = "model",
-                            text = streamingText.ifEmpty { "Анализирую твой дневник..." },
+                            text = shownText,
                             timestamp = System.currentTimeMillis()
                         ),
-                        isLoading = streamingText.isEmpty(),
-                        onApplyProposal = {}
+                        isLoading = streamingText.isEmpty() || hidingRawJson,
+                        onApplyProposal = {},
+                        onApplyProgram = {}
                     )
                 }
-            }
-        }
-
-        // Quick action chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            QUICK_PROMPTS.forEach { prompt ->
-                AssistChip(
-                    onClick = { sendPrompt(prompt) },
-                    label = { Text(prompt, fontSize = 11.sp) }
-                )
             }
         }
 
@@ -382,13 +457,16 @@ fun CoachScreen(
             }
         }
 
-        // Composer
+        // Clean Composer (with 1-tap AI Program Wizard wand + Stop while streaming)
         Surface(color = KiloColors.Surface) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                IconButton(onClick = { showProgramWizard = true }) {
+                    Icon(Icons.Default.AutoAwesome, "Подобрать программу", tint = Color(0xFF56D8F8))
+                }
                 IconButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                     Icon(Icons.Default.AddPhotoAlternate, "Фото", tint = KiloColors.TextSecondary)
                 }
@@ -397,13 +475,29 @@ fun CoachScreen(
                     onValueChange = { input = it },
                     placeholder = { Text("Спроси тренера...", fontSize = 13.sp) },
                     maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(
-                    enabled = input.isNotBlank() && !isStreaming,
-                    onClick = { sendPrompt(input) }
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Отправить", tint = if (input.isNotBlank() && !isStreaming) KiloColors.Crimson else KiloColors.TextMuted)
+                if (isStreaming) {
+                    IconButton(onClick = {
+                        activeJob?.cancel()
+                        activeJob = null
+                        isStreaming = false
+                        streamingText = ""
+                    }) {
+                        Icon(Icons.Default.Stop, "Остановить", tint = KiloColors.Crimson)
+                    }
+                } else {
+                    IconButton(
+                        enabled = input.isNotBlank(),
+                        onClick = { sendPrompt(input) }
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            "Отправить",
+                            tint = if (input.isNotBlank()) KiloColors.Crimson else KiloColors.TextMuted
+                        )
+                    }
                 }
             }
         }
@@ -427,17 +521,102 @@ fun CoachScreen(
             }
         )
     }
+
+    if (showProgramWizard) {
+        AiProgramWizardDialog(
+            onDismiss = { showProgramWizard = false },
+            onGenerate = { prompt ->
+                showProgramWizard = false
+                sendPrompt(prompt)
+            }
+        )
+    }
+}
+
+@Composable
+private fun AiProgramWizardDialog(
+    onDismiss: () -> Unit,
+    onGenerate: (String) -> Unit
+) {
+    var goal by remember { mutableStateOf("Гипертрофия (рост мышц)") }
+    var equipment by remember { mutableStateOf("Тренажёрный зал") }
+    var days by remember { mutableStateOf(3) }
+    var focus by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KiloColors.Card,
+        title = { Text("Подбор программы с ИИ") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text("Цель", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = KiloColors.TextSecondary)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Гипертрофия (рост мышц)", "Сила", "Похудение / рельеф", "Выносливость").forEach { g ->
+                        androidx.compose.material3.FilterChip(selected = goal == g, onClick = { goal = g }, label = { Text(g, fontSize = 11.sp) })
+                    }
+                }
+                Text("Инвентарь", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = KiloColors.TextSecondary)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Тренажёрный зал", "Только гантели", "Без инвентаря (дома)", "Гиря", "Резинки и турник").forEach { eq ->
+                        androidx.compose.material3.FilterChip(selected = equipment == eq, onClick = { equipment = eq }, label = { Text(eq, fontSize = 11.sp) })
+                    }
+                }
+                Text("Дней в неделю: $days", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = KiloColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..5).forEach { d ->
+                        androidx.compose.material3.FilterChip(selected = days == d, onClick = { days = d }, label = { Text("$d", fontSize = 12.sp) })
+                    }
+                }
+                OutlinedTextField(
+                    value = focus,
+                    onValueChange = { focus = it },
+                    label = { Text("Пожелания / акцент (напр. плечи, без приседа)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val prompt = buildString {
+                        if (days == 1) append("Составь одну тренировку (используй create_workout_template). ")
+                        else append("Составь полноценную программу тренировок на $days дня/дней (используй create_workout_program). ")
+                        append("Цель: $goal. Инвентарь: $equipment.")
+                        if (focus.isNotBlank()) append(" Пожелания: ${focus.trim()}.")
+                        append(" Используй понятные русские названия упражнений.")
+                    }
+                    onGenerate(prompt)
+                }
+            ) { Text("Собрать программу") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }
 
 @Composable
 private fun ChatBubble(
     message: ChatMessageEntity,
     isLoading: Boolean = false,
-    onApplyProposal: (AiTemplateProposal) -> Unit
+    onApplyProposal: (AiTemplateProposal) -> Unit,
+    onApplyProgram: (AiProgramProposal) -> Unit
 ) {
     val isUser = message.role == "user"
-    val proposal = remember(message.proposedTemplateJson) {
-        message.proposedTemplateJson?.let { AiTemplateProposal.fromJson(it) }
+    // Fallback parser cleanly rescues even older Room messages containing raw fenced JSON
+    val fallbackExtracted = remember(message.proposedTemplateJson, message.text, isUser) {
+        if (!isUser && message.proposedTemplateJson == null && GeminiClient.containsRawJsonDraft(message.text)) {
+            GeminiClient.extractProposalFromText(message.text)
+        } else null
+    }
+    val displayText = fallbackExtracted?.cleanText ?: message.text
+    val effectiveJson = message.proposedTemplateJson ?: fallbackExtracted?.proposalJson
+    val programProposal = remember(effectiveJson) {
+        effectiveJson?.let { AiProgramProposal.fromJson(it) }
+    }
+    val proposal = remember(effectiveJson, programProposal) {
+        if (programProposal != null) null
+        else effectiveJson?.let { AiTemplateProposal.fromJson(it) }
     }
 
     Column(
@@ -470,11 +649,41 @@ private fun ChatBubble(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = KiloColors.Crimson)
                     }
                     Text(
-                        text = renderSimpleMarkdown(message.text),
+                        text = renderSimpleMarkdown(displayText),
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
                         color = KiloColors.TextPrimary
                     )
+                }
+            }
+        }
+
+        programProposal?.let { prog ->
+            Surface(
+                color = KiloColors.CardElevated,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .widthIn(max = 316.dp)
+                    .border(1.dp, Color(0xFF56D8F8).copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Программа: ${prog.programName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF56D8F8))
+                    prog.days.forEachIndexed { idx, day ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("День ${idx + 1} · ${day.name}", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White)
+                            day.exercises.forEach { e ->
+                                Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax}", fontSize = 11.sp, color = KiloColors.TextSecondary)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { onApplyProgram(prog) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF56D8F8), contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Сохранить программу (${prog.days.size} дн.)", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

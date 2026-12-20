@@ -16,14 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +38,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -114,19 +122,104 @@ fun SettingsScreen(
             Text("Профиль и настройки", style = MaterialTheme.typography.headlineMedium)
         }
 
-        // Gemini BYOK (auto-cascade — no confusing model names)
+        // Gemini BYOK + Step-by-step API key tutorial
         item {
+            var showKeyGuide by remember(hasKey) { mutableStateOf(!hasKey) }
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+
             SectionCard("ИИ-тренер (Gemini)") {
-                Text(
-                    if (hasKey) "Подключён • автоподбор лучшей модели" else "Ключ не задан",
-                    fontSize = 12.sp,
-                    color = if (hasKey) KiloColors.Mint else KiloColors.Amber
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (hasKey) "Подключён" else "Ключ не задан",
+                        fontSize = 12.sp,
+                        color = if (hasKey) KiloColors.Mint else KiloColors.Amber,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { showKeyGuide = !showKeyGuide },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (showKeyGuide) "Скрыть" else "Инструкция",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                if (showKeyGuide) {
+                    Surface(
+                        color = KiloColors.CardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, KiloColors.Hairline, RoundedCornerShape(12.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Как получить бесплатный ключ за 1 минуту:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = androidx.compose.ui.graphics.Color.White
+                            )
+                            Text("1. Открой Google AI Studio и войди в Google-аккаунт (если сайт не открывается — включи VPN).", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                            Text("2. Нажми «Create API key» → выбери или создай проект → скопируй ключ (начинается с AIza…).", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                            Text("3. Вставь ключ ниже → «Сохранить» → «Проверить».", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                            Text(
+                                "Бесплатный тариф, карта не нужна. Ключ шифруется через Android Keystore и хранится только на твоём телефоне.",
+                                fontSize = 11.sp,
+                                color = KiloColors.Mint
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse("https://aistudio.google.com/apikey")
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Открыть Google AI Studio", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = apiKeyDraft,
                     onValueChange = { apiKeyDraft = it },
                     label = { Text("API-ключ из Google AI Studio") },
                     visualTransformation = PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val clip = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+                                if (clip.isNotBlank()) {
+                                    apiKeyDraft = clip
+                                    onToast("Ключ вставлен из буфера")
+                                } else {
+                                    onToast("Буфер обмена пуст")
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.ContentPaste, "Вставить", tint = KiloColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

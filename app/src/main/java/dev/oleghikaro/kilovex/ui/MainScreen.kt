@@ -3,10 +3,15 @@ package dev.oleghikaro.kilovex.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ShowChart
@@ -76,6 +81,9 @@ fun MainScreen(graph: AppGraph) {
     val scope = rememberCoroutineScope()
     var pendingAtlasMuscle by remember { mutableStateOf<String?>(null) }
     var pendingCoachPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingOpenProgramWizard by remember { mutableStateOf(false) }
+
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     fun showToast(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -90,41 +98,58 @@ fun MainScreen(graph: AppGraph) {
         }
     }
 
+    fun openCoachProgramWizard() {
+        pendingOpenProgramWizard = true
+        navController.navigate(Dest.COACH.route) {
+            popUpTo(Dest.WORKOUT.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     Scaffold(
         containerColor = KiloColors.AmoledBlack,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            Column {
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
-                NavigationBar(containerColor = Color(0xFF090C11), tonalElevation = 0.dp) {
-                    Dest.entries.forEach { dest ->
-                        NavigationBarItem(
-                            selected = currentRoute == dest.route,
-                            onClick = {
-                                if (currentRoute != dest.route) {
-                                    navController.navigate(dest.route) {
-                                        popUpTo(Dest.WORKOUT.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
+            if (!imeVisible) {
+                Column {
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
+                    NavigationBar(containerColor = Color(0xFF090C11), tonalElevation = 0.dp) {
+                        Dest.entries.forEach { dest ->
+                            NavigationBarItem(
+                                selected = currentRoute == dest.route,
+                                onClick = {
+                                    if (currentRoute != dest.route) {
+                                        navController.navigate(dest.route) {
+                                            popUpTo(Dest.WORKOUT.route) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
-                                }
-                            },
-                            icon = { Icon(dest.icon, dest.label) },
-                            label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = Color.White,
-                                unselectedIconColor = KiloColors.TextMuted,
-                                unselectedTextColor = KiloColors.TextMuted,
-                                indicatorColor = KiloColors.Crimson.copy(alpha = 0.24f)
+                                },
+                                icon = { Icon(dest.icon, dest.label) },
+                                label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color.White,
+                                    selectedTextColor = Color.White,
+                                    unselectedIconColor = KiloColors.TextMuted,
+                                    unselectedTextColor = KiloColors.TextMuted,
+                                    indicatorColor = KiloColors.Crimson.copy(alpha = 0.24f)
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+        ) {
             NavHost(navController = navController, startDestination = Dest.WORKOUT.route) {
                 composable(Dest.WORKOUT.route) {
                     WorkoutScreen(
@@ -138,6 +163,7 @@ fun MainScreen(graph: AppGraph) {
                             }
                         },
                         onAskAi = ::openCoachWithPrompt,
+                        onOpenAiProgramWizard = ::openCoachProgramWizard,
                         onToast = ::showToast
                     )
                 }
@@ -161,7 +187,9 @@ fun MainScreen(graph: AppGraph) {
                         onOpenSettings = { navController.navigate(Dest.SETTINGS.route) { launchSingleTop = true } },
                         onMessageToast = ::showToast,
                         initialPrompt = pendingCoachPrompt,
-                        onConsumeInitialPrompt = { pendingCoachPrompt = null }
+                        onConsumeInitialPrompt = { pendingCoachPrompt = null },
+                        openProgramWizardInitially = pendingOpenProgramWizard,
+                        onConsumeOpenWizard = { pendingOpenProgramWizard = false }
                     )
                 }
                 composable(Dest.SETTINGS.route) {

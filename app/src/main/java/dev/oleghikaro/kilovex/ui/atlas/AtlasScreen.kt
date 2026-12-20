@@ -373,7 +373,10 @@ fun AtlasScreen(
                 onAskAiBiomechanics = { target ->
                     activeExercise = null
                     onAskAi("Объясни биомеханику упражнения «${target.name}» простым языком: какие суставы работают, где пик нагрузки, как подстроить углы под моё тело и какие частые ошибки мешают росту.")
-                }
+                },
+                allExercises = exercises,
+                allMuscleLinks = muscleLinks,
+                onSelectAnalog = { activeExercise = it }
             )
         }
     }

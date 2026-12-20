@@ -201,12 +201,27 @@ void main() {
   int pairId = int(floor(lut.g * 255.0 + 0.5));
 
   bool isMannequin = (pid < 0.5);
+  bool inMidBackZone = !isMannequin && ((pid >= 50.5 && pid <= 52.5) || (pid >= 26.5 && pid <= 28.5));
+  bool inLowerBackZone = (vWorldPos.y >= 0.94 && vWorldPos.y <= 1.155 && vWorldPos.z < -0.035 && abs(vWorldPos.x) <= 0.092 && groupIdx != 13);
+  float midBackHeat = getGroupIntensity(11);
+  float lowerBackHeat = getGroupIntensity(12);
+  bool selMidBack = abs(uSelectedGroupIdx - 11.0) < 0.5;
+  bool selLowerBack = abs(uSelectedGroupIdx - 12.0) < 0.5;
+  if (inLowerBackZone && (lowerBackHeat > 0.01 || selLowerBack)) {
+    isMannequin = false;
+  }
   float intensity = isMannequin ? 0.0 : getGroupIntensity(groupIdx);
+  if (inMidBackZone) intensity = max(intensity, midBackHeat);
+  if (inLowerBackZone) intensity = max(intensity, lowerBackHeat);
 
   // Paired symmetrical selection: BOTH L+R sides light up!
   // Scope 0 = exact individual paired muscle (pairId), Scope 1 = full muscle group (groupIdx).
   bool hasSelection = (uSelectedGroupIdx > 0.5) || (uSelectedPairId > 0.5);
-  bool inSelectedGroup = !isMannequin && (uSelectedGroupIdx > 0.5) && (groupIdx == int(floor(uSelectedGroupIdx + 0.5)));
+  bool inSelectedGroup = !isMannequin && (uSelectedGroupIdx > 0.5) && (
+    (groupIdx == int(floor(uSelectedGroupIdx + 0.5))) ||
+    (selMidBack && inMidBackZone) ||
+    (selLowerBack && inLowerBackZone)
+  );
   bool isExactPair = !isMannequin && (uSelectedPairId > 0.5) && (pairId == int(floor(uSelectedPairId + 0.5)));
   bool isSelected = (uSelectScope > 0.5) ? inSelectedGroup : (isExactPair || (uSelectedPairId < 0.5 && inSelectedGroup));
   bool isSiblingHint = !isSelected && inSelectedGroup && (uSelectScope < 0.5) && (uIsolate < 0.5);
