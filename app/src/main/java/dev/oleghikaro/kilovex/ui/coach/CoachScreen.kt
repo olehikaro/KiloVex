@@ -1,0 +1,508 @@
+package dev.oleghikaro.kilovex.ui.coach
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import dev.oleghikaro.kilovex.AppGraph
+import dev.oleghikaro.kilovex.ai.AiTemplateProposal
+import dev.oleghikaro.kilovex.ai.ContextBuilder
+import dev.oleghikaro.kilovex.ai.GeminiStreamEvent
+import dev.oleghikaro.kilovex.ai.TrainingContextSummary
+import dev.oleghikaro.kilovex.data.ChatMessageEntity
+import dev.oleghikaro.kilovex.data.ExerciseEntity
+import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
+import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
+import dev.oleghikaro.kilovex.ui.theme.KiloColors
+import kotlinx.coroutines.launch
+
+private val QUICK_PROMPTS = listOf(
+    "Проанализируй мою последнюю тренировку",
+    "Какие мышцы я недогрузил на этой неделе?",
+    "Где у меня застой и как его пробить?",
+    "Собери тренировку на спину на 45 минут"
+)
+
+@Composable
+fun CoachScreen(
+    graph: AppGraph,
+    onOpenSettings: () -> Unit,
+    onMessageToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val messages by graph.db.chatDao().observeMessages().collectAsState(initial = emptyList())
+    val hasApiKey by graph.prefs.hasApiKey.collectAsState()
+    val model by graph.prefs.geminiModel.collectAsState()
+    val profile by graph.prefs.profile.collectAsState()
+
+    var input by remember { mutableStateOf("") }
+    var attachedImageUri by remember { mutableStateOf<String?>(null) }
+    var isStreaming by remember { mutableStateOf(false) }
+    var streamingText by remember { mutableStateOf("") }
+    var contextPreview by remember { mutableStateOf<TrainingContextSummary?>(null) }
+    var showContextDialog by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) attachedImageUri = uri.toString()
+    }
+
+    LaunchedEffect(profile, messages.size) {
+        contextPreview = ContextBuilder.build(graph.db, profile)
+    }
+
+    LaunchedEffect(messages.size, streamingText) {
+        if (messages.isNotEmpty() || streamingText.isNotEmpty()) {
+            listState.animateScrollToItem((messages.size + if (streamingText.isNotEmpty()) 1 else 0).coerceAtLeast(1) - 1)
+        }
+    }
+
+    fun sendPrompt(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || isStreaming) return
+        if (!hasApiKey) {
+            onMessageToast("Сначала добавь API-ключ Gemini в Профиле")
+            onOpenSettings()
+            return
+        }
+        val img = attachedImageUri
+        input = ""
+        attachedImageUri = null
+        isStreaming = true
+        streamingText = ""
+
+        scope.launch {
+            val historySnapshot = messages
+            graph.db.chatDao().insert(
+                ChatMessageEntity(
+                    role = "user",
+                    text = text,
+                    timestamp = System.currentTimeMillis(),
+                    imageUri = img
+                )
+            )
+            val ctx = ContextBuilder.build(graph.db, profile)
+            contextPreview = ctx
+            var fullReply = ""
+            var proposalJson: String? = null
+            var errorText: String? = null
+
+            graph.gemini.streamChat(
+                apiKey = graph.prefs.getApiKey(),
+                model = model,
+                contextSummary = ctx.text,
+                history = historySnapshot,
+                userText = text,
+                imageUri = img
+            ).collect { ev ->
+                when (ev) {
+                    is GeminiStreamEvent.TextDelta -> {
+                        fullReply += ev.text
+                        streamingText = fullReply
+                    }
+                    is GeminiStreamEvent.ProposedTemplate -> {
+                        proposalJson = ev.proposal.toJson()
+                    }
+                    is GeminiStreamEvent.Error -> {
+                        errorText = ev.message
+                    }
+                }
+            }
+
+            val finalText = when {
+                errorText != null -> "⚠️ $errorText"
+                fullReply.isNotBlank() -> fullReply.trim()
+                proposalJson != null -> "Я подготовил для тебя структурированный план тренировки. Нажми **«Применить план»**, чтобы сохранить его в шаблоны."
+                else -> "Ответ пустой. Попробуй переформулировать запрос."
+            }
+
+            graph.db.chatDao().insert(
+                ChatMessageEntity(
+                    role = "model",
+                    text = finalText,
+                    timestamp = System.currentTimeMillis(),
+                    proposedTemplateJson = proposalJson
+                )
+            )
+            streamingText = ""
+            isStreaming = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack)) {
+        // Header
+        Surface(color = KiloColors.Surface) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson)
+                    Column {
+                        Text("ИИ-Тренер", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            model,
+                            fontSize = 11.sp,
+                            color = if (hasApiKey) KiloColors.Mint else KiloColors.Amber
+                        )
+                    }
+                }
+                IconButton(onClick = { scope.launch { graph.db.chatDao().clear() } }) {
+                    Icon(Icons.Default.DeleteSweep, "Очистить чат", tint = KiloColors.TextMuted)
+                }
+            }
+        }
+
+        // Context pill
+        contextPreview?.let { ctx ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(KiloColors.Card)
+                    .border(1.dp, KiloColors.Border, RoundedCornerShape(10.dp))
+                    .clickable { showContextDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Контекст: ${ctx.sessionCount} трен. • без нагрузки: ${ctx.untrainedMusclesCount} мышц",
+                    fontSize = 12.sp,
+                    color = KiloColors.TextSecondary
+                )
+                Text("Открыть", fontSize = 11.sp, color = KiloColors.Crimson, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (!hasApiKey) {
+            Surface(
+                color = KiloColors.Crimson.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .clickable { onOpenSettings() }
+            ) {
+                Text(
+                    "🔑 Ключ Gemini API не указан. Нажми, чтобы подключить свой ключ (хранится зашифрованно на телефоне).",
+                    fontSize = 12.sp,
+                    color = KiloColors.TextPrimary,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        // Messages
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (messages.isEmpty() && streamingText.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = KiloColors.Crimson, modifier = Modifier.size(36.dp))
+                        Text("Zero Screenshots AI", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "Тренер автоматически видит твою историю весов, 7-дневную карту мышц, RPE и застой.",
+                            color = KiloColors.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                    }
+                }
+            }
+
+            items(messages, key = { it.id }) { msg ->
+                ChatBubble(
+                    message = msg,
+                    onApplyProposal = { proposal ->
+                        scope.launch {
+                            val existing = graph.db.exerciseDao().getAllExercises()
+                            val items = proposal.exercises.mapIndexed { idx, ep ->
+                                val match = existing.firstOrNull {
+                                    it.name.equals(ep.name, ignoreCase = true) ||
+                                        it.name.contains(ep.name, ignoreCase = true) ||
+                                        ep.name.contains(it.name, ignoreCase = true)
+                                }
+                                val exId = match?.id ?: graph.db.exerciseDao().insertExercise(
+                                    ExerciseEntity(
+                                        name = ep.name,
+                                        equipment = "Гантели",
+                                        instructions = "Добавлено ИИ-тренером KiloVex",
+                                        isCustom = true
+                                    )
+                                )
+                                TemplateExerciseEntity(
+                                    templateId = 0,
+                                    exerciseId = exId,
+                                    sortOrder = idx,
+                                    targetSets = ep.sets,
+                                    targetRepsMin = ep.repsMin,
+                                    targetRepsMax = ep.repsMax,
+                                    restSeconds = ep.restSeconds
+                                )
+                            }
+                            graph.db.templateDao().saveTemplateWithExercises(
+                                WorkoutTemplateEntity(name = proposal.name, description = proposal.description),
+                                items
+                            )
+                            onMessageToast("Шаблон «${proposal.name}» сохранён!")
+                        }
+                    }
+                )
+            }
+
+            if (isStreaming) {
+                item {
+                    ChatBubble(
+                        message = ChatMessageEntity(
+                            role = "model",
+                            text = streamingText.ifEmpty { "Анализирую твой дневник..." },
+                            timestamp = System.currentTimeMillis()
+                        ),
+                        isLoading = streamingText.isEmpty(),
+                        onApplyProposal = {}
+                    )
+                }
+            }
+        }
+
+        // Quick action chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QUICK_PROMPTS.forEach { prompt ->
+                AssistChip(
+                    onClick = { sendPrompt(prompt) },
+                    label = { Text(prompt, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        // Attached photo preview
+        attachedImageUri?.let { uri ->
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                AsyncImage(
+                    model = uri,
+                    contentDescription = "Вложение",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
+                )
+                IconButton(
+                    onClick = { attachedImageUri = null },
+                    modifier = Modifier.align(Alignment.TopEnd).size(22.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
+                ) {
+                    Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        // Composer
+        Surface(color = KiloColors.Surface) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Icon(Icons.Default.AddPhotoAlternate, "Фото", tint = KiloColors.TextSecondary)
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("Спроси тренера...", fontSize = 13.sp) },
+                    maxLines = 3,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    enabled = input.isNotBlank() && !isStreaming,
+                    onClick = { sendPrompt(input) }
+                ) {
+                    Icon(Icons.Default.Send, "Отправить", tint = if (input.isNotBlank() && !isStreaming) KiloColors.Crimson else KiloColors.TextMuted)
+                }
+            }
+        }
+    }
+
+    if (showContextDialog && contextPreview != null) {
+        AlertDialog(
+            onDismissRequest = { showContextDialog = false },
+            containerColor = KiloColors.Card,
+            title = { Text("Контекст для Gemini") },
+            text = {
+                Text(
+                    contextPreview!!.text,
+                    fontSize = 12.sp,
+                    color = KiloColors.TextSecondary,
+                    modifier = Modifier.height(340.dp).verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showContextDialog = false }) { Text("Закрыть") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChatBubble(
+    message: ChatMessageEntity,
+    isLoading: Boolean = false,
+    onApplyProposal: (AiTemplateProposal) -> Unit
+) {
+    val isUser = message.role == "user"
+    val proposal = remember(message.proposedTemplateJson) {
+        message.proposedTemplateJson?.let { AiTemplateProposal.fromJson(it) }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+    ) {
+        Surface(
+            color = if (isUser) KiloColors.Crimson.copy(alpha = 0.25f) else KiloColors.Card,
+            shape = RoundedCornerShape(
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (isUser) 16.dp else 4.dp,
+                bottomEnd = if (isUser) 4.dp else 16.dp
+            ),
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .border(1.dp, if (isUser) KiloColors.Crimson.copy(alpha = 0.5f) else KiloColors.Border, RoundedCornerShape(16.dp))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                message.imageUri?.let { uri ->
+                    AsyncImage(
+                        model = uri,
+                        contentDescription = "Фото",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = KiloColors.Crimson)
+                    }
+                    Text(
+                        text = renderSimpleMarkdown(message.text),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = KiloColors.TextPrimary
+                    )
+                }
+            }
+        }
+
+        proposal?.let { p ->
+            Surface(
+                color = KiloColors.CardElevated,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .widthIn(max = 310.dp)
+                    .border(1.dp, KiloColors.Mint.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("📋 ${p.name}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = KiloColors.Mint)
+                    p.exercises.forEach { e ->
+                        Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax} (${e.restSeconds}с)", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                    }
+                    Button(
+                        onClick = { onApplyProposal(p) },
+                        colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Применить план", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun renderSimpleMarkdown(text: String) = buildAnnotatedString {
+    val parts = text.split("**")
+    parts.forEachIndexed { idx, segment ->
+        if (idx % 2 == 1) {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                append(segment)
+            }
+        } else {
+            append(segment)
+        }
+    }
+}

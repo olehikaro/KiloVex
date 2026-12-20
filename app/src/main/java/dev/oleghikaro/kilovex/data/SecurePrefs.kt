@@ -1,0 +1,178 @@
+package dev.oleghikaro.kilovex.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class UserProfile(
+    val weightKg: Double = 80.0,
+    val goal: String = "Гипертрофия",
+    val experience: String = "Средний",
+    val injuries: String = ""
+)
+
+data class ReminderSettings(
+    val enabled: Boolean = false,
+    val daysMask: Int = 0b0010101, // Mon=1, Wed=4, Fri=16 (bit 0 = Mon .. bit 6 = Sun)
+    val hour: Int = 18,
+    val minute: Int = 0,
+    val smartNudgeDays: Int = 3
+)
+
+class SecurePrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("kilovex_prefs", Context.MODE_PRIVATE)
+
+    private val _geminiModel = MutableStateFlow(prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL)
+    val geminiModel: StateFlow<String> = _geminiModel.asStateFlow()
+
+    private val _defaultRestSec = MutableStateFlow(prefs.getInt(KEY_REST_SEC, 90))
+    val defaultRestSec: StateFlow<Int> = _defaultRestSec.asStateFlow()
+
+    private val _hasApiKey = MutableStateFlow(getApiKey().isNotBlank())
+    val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
+
+    private val _profile = MutableStateFlow(loadProfile())
+    val profile: StateFlow<UserProfile> = _profile.asStateFlow()
+
+    private val _reminders = MutableStateFlow(loadReminders())
+    val reminders: StateFlow<ReminderSettings> = _reminders.asStateFlow()
+
+    fun setApiKey(rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_API_ENCRYPTED).apply()
+            _hasApiKey.value = false
+            return
+        }
+        val encrypted = encrypt(trimmed)
+        prefs.edit().putString(KEY_API_ENCRYPTED, encrypted).apply()
+        _hasApiKey.value = true
+    }
+
+    fun getApiKey(): String {
+        val encoded = prefs.getString(KEY_API_ENCRYPTED, null) ?: return ""
+        return runCatching { decrypt(encoded) }.getOrDefault("")
+    }
+
+    fun setGeminiModel(model: String) {
+        val m = model.trim().ifEmpty { DEFAULT_MODEL }
+        prefs.edit().putString(KEY_MODEL, m).apply()
+        _geminiModel.value = m
+    }
+
+    fun setDefaultRestSec(seconds: Int) {
+        val s = seconds.coerceIn(15, 600)
+        prefs.edit().putInt(KEY_REST_SEC, s).apply()
+        _defaultRestSec.value = s
+    }
+
+    fun saveProfile(profile: UserProfile) {
+        prefs.edit()
+            .putFloat(KEY_WEIGHT, profile.weightKg.toFloat())
+            .putString(KEY_GOAL, profile.goal)
+            .putString(KEY_EXPERIENCE, profile.experience)
+            .putString(KEY_INJURIES, profile.injuries)
+            .apply()
+        _profile.value = profile
+    }
+
+    fun saveReminders(settings: ReminderSettings) {
+        prefs.edit()
+            .putBoolean(KEY_REM_ENABLED, settings.enabled)
+            .putInt(KEY_REM_DAYS, settings.daysMask)
+            .putInt(KEY_REM_HOUR, settings.hour)
+            .putInt(KEY_REM_MINUTE, settings.minute)
+            .putInt(KEY_REM_NUDGE, settings.smartNudgeDays)
+            .apply()
+        _reminders.value = settings
+    }
+
+    fun getLastReminderDayKey(): String = prefs.getString(KEY_LAST_REM_DAY, "") ?: ""
+    fun setLastReminderDayKey(key: String) = prefs.edit().putString(KEY_LAST_REM_DAY, key).apply()
+
+    private fun loadProfile() = UserProfile(
+        weightKg = prefs.getFloat(KEY_WEIGHT, 80f).toDouble(),
+        goal = prefs.getString(KEY_GOAL, "Гипертрофия") ?: "Гипертрофия",
+        experience = prefs.getString(KEY_EXPERIENCE, "Средний") ?: "Средний",
+        injuries = prefs.getString(KEY_INJURIES, "") ?: ""
+    )
+
+    private fun loadReminders() = ReminderSettings(
+        enabled = prefs.getBoolean(KEY_REM_ENABLED, false),
+        daysMask = prefs.getInt(KEY_REM_DAYS, 0b0010101),
+        hour = prefs.getInt(KEY_REM_HOUR, 18),
+        minute = prefs.getInt(KEY_REM_MINUTE, 0),
+        smartNudgeDays = prefs.getInt(KEY_REM_NUDGE, 3)
+    )
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(1 + iv.size + ciphertext.size)
+        combined[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, combined, 1, iv.size)
+        System.arraycopy(ciphertext, 0, combined, 1 + iv.size, ciphertext.size)
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(encoded: String): String {
+        val combined = Base64.decode(encoded, Base64.NO_WRAP)
+        val ivLen = combined[0].toInt() and 0xFF
+        val iv = combined.copyOfRange(1, 1 + ivLen)
+        val ciphertext = combined.copyOfRange(1 + ivLen, combined.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }
+
+    companion object {
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEY_ALIAS = "kilovex_gemini_key"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        val AVAILABLE_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+
+        private const val KEY_API_ENCRYPTED = "api_key_enc"
+        private const val KEY_MODEL = "gemini_model"
+        private const val KEY_REST_SEC = "default_rest_sec"
+        private const val KEY_WEIGHT = "profile_weight"
+        private const val KEY_GOAL = "profile_goal"
+        private const val KEY_EXPERIENCE = "profile_exp"
+        private const val KEY_INJURIES = "profile_injuries"
+        private const val KEY_REM_ENABLED = "rem_enabled"
+        private const val KEY_REM_DAYS = "rem_days"
+        private const val KEY_REM_HOUR = "rem_hour"
+        private const val KEY_REM_MINUTE = "rem_minute"
+        private const val KEY_REM_NUDGE = "rem_nudge_days"
+        private const val KEY_LAST_REM_DAY = "last_rem_day"
+    }
+}

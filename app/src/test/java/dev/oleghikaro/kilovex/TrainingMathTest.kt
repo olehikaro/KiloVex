@@ -1,0 +1,127 @@
+package dev.oleghikaro.kilovex
+
+import dev.oleghikaro.kilovex.ai.AiExerciseProposal
+import dev.oleghikaro.kilovex.ai.AiTemplateProposal
+import dev.oleghikaro.kilovex.ai.ContextBuilder
+import dev.oleghikaro.kilovex.data.ExerciseEntity
+import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
+import dev.oleghikaro.kilovex.data.UserProfile
+import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
+import dev.oleghikaro.kilovex.data.WorkoutSetEntity
+import dev.oleghikaro.kilovex.domain.MuscleIntensity
+import dev.oleghikaro.kilovex.domain.TrainingMath
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class TrainingMathTest {
+
+    @Test
+    fun epleyAndBrzycki1RM_handleEdgeCases() {
+        assertEquals(0.0, TrainingMath.epley1RM(0.0, 10), 0.001)
+        assertEquals(0.0, TrainingMath.epley1RM(100.0, 0), 0.001)
+        assertEquals(100.0, TrainingMath.epley1RM(100.0, 1), 0.001)
+        assertEquals(133.33, TrainingMath.epley1RM(100.0, 10), 0.01)
+
+        assertEquals(100.0, TrainingMath.brzycki1RM(100.0, 1), 0.001)
+        assertEquals(133.33, TrainingMath.brzycki1RM(100.0, 10), 0.01)
+        // Must not divide by zero when reps >= 37
+        assertTrue(TrainingMath.brzycki1RM(50.0, 40) > 0.0)
+    }
+
+    @Test
+    fun muscleLoad_excludesWarmupsAndWeightsRoles() {
+        val sets = listOf(
+            WorkoutSetEntity(id = 1, sessionId = 1, exerciseId = 10, setNumber = 1, weightKg = 40.0, reps = 12, setType = "W", isCompleted = true),
+            WorkoutSetEntity(id = 2, sessionId = 1, exerciseId = 10, setNumber = 2, weightKg = 80.0, reps = 8, setType = "N", isCompleted = true),
+            WorkoutSetEntity(id = 3, sessionId = 1, exerciseId = 10, setNumber = 3, weightKg = 80.0, reps = 8, setType = "F", isCompleted = true),
+            WorkoutSetEntity(id = 4, sessionId = 1, exerciseId = 10, setNumber = 4, weightKg = 80.0, reps = 6, setType = "N", isCompleted = false)
+        )
+        val refs = listOf(
+            ExerciseMuscleCrossRef(10, "chest", "PRIMARY", 1.0f),
+            ExerciseMuscleCrossRef(10, "triceps", "SECONDARY", 0.5f),
+            ExerciseMuscleCrossRef(10, "abs", "STABILIZER", 0.25f)
+        )
+
+        val load = TrainingMath.computeMuscleLoad(sets, refs)
+        assertEquals(2.0f, load["chest"] ?: 0f, 0.001f)
+        assertEquals(1.0f, load["triceps"] ?: 0f, 0.001f)
+        assertEquals(0.5f, load["abs"] ?: 0f, 0.001f)
+        assertEquals(MuscleIntensity.MEDIUM, TrainingMath.intensityForWorkoutSets(load["chest"]!!))
+        assertEquals(1280.0, TrainingMath.computeSessionVolume(sets), 0.001)
+    }
+
+    @Test
+    fun prAndPlateauDetection_workCorrectly() {
+        assertFalse(TrainingMath.isNewPR(80.0, 8, "W", 100.0, 80.0))
+        assertFalse(TrainingMath.isNewPR(80.0, 8, "N", 0.0, 0.0)) // no prior history
+        assertTrue(TrainingMath.isNewPR(85.0, 8, "N", 101.3, 80.0))
+        assertTrue(TrainingMath.isNewPR(80.0, 10, "N", 101.3, 80.0))
+
+        val day = 24L * 60 * 60 * 1000
+        val now = 1_760_000_000_000L
+        val sessionStarts = mapOf(
+            1L to now - 28 * day,
+            2L to now - 14 * day,
+            3L to now - 2 * day
+        )
+        val flatSets = listOf(
+            WorkoutSetEntity(id = 1, sessionId = 1, exerciseId = 5, setNumber = 1, weightKg = 80.0, reps = 8, isCompleted = true),
+            WorkoutSetEntity(id = 2, sessionId = 2, exerciseId = 5, setNumber = 1, weightKg = 80.0, reps = 8, isCompleted = true),
+            WorkoutSetEntity(id = 3, sessionId = 3, exerciseId = 5, setNumber = 1, weightKg = 80.0, reps = 8, isCompleted = true)
+        )
+        val plateaus = TrainingMath.detectPlateaus(mapOf(5L to "Жим лёжа"), sessionStarts, flatSets, now)
+        assertEquals(1, plateaus.size)
+        assertEquals("Жим лёжа", plateaus.first().exerciseName)
+    }
+
+    @Test
+    fun streakDays_countsConsecutiveDays() {
+        val zone = ZoneId.of("UTC")
+        val today = LocalDate.of(2026, 12, 20)
+        val ts = listOf(
+            today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli(),
+            today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            today.atStartOfDay(zone).toInstant().toEpochMilli()
+        )
+        assertEquals(3, TrainingMath.computeStreakDays(ts, zone, today))
+        assertEquals(0, TrainingMath.computeStreakDays(listOf(today.minusDays(5).atStartOfDay(zone).toInstant().toEpochMilli()), zone, today))
+    }
+
+    @Test
+    fun youtubeEmbedAndContextAndProposalJson() {
+        assertEquals(
+            "https://www.youtube.com/embed/rT7DgCr-3pg?rel=0&modestbranding=1",
+            TrainingMath.extractYouTubeEmbedUrl("https://www.youtube.com/watch?v=rT7DgCr-3pg")
+        )
+        assertEquals(
+            "https://www.youtube.com/embed/rT7DgCr-3pg?rel=0&modestbranding=1",
+            TrainingMath.extractYouTubeEmbedUrl("https://youtu.be/rT7DgCr-3pg")
+        )
+        assertNull(TrainingMath.extractYouTubeEmbedUrl("https://example.com/video"))
+
+        val now = 1_760_000_000_000L
+        val summary = ContextBuilder.formatCompact(
+            profile = UserProfile(weightKg = 82.0, goal = "Гипертрофия"),
+            exercises = listOf(ExerciseEntity(id = 1, name = "Жим лёжа", equipment = "Штанга", instructions = "")),
+            muscleRefs = listOf(ExerciseMuscleCrossRef(1, "chest", "PRIMARY", 1.0f)),
+            sessions = listOf(WorkoutSessionEntity(id = 1, title = "Грудь", startedAt = now - 3600_000, totalVolumeKg = 640.0)),
+            allSets = listOf(WorkoutSetEntity(id = 1, sessionId = 1, exerciseId = 1, setNumber = 1, weightKg = 80.0, reps = 8, rir = 1, isCompleted = true)),
+            templateNames = listOf("Push"),
+            nowMillis = now
+        )
+        assertTrue(summary.text.contains("82 кг"))
+        assertTrue(summary.text.contains("Жим лёжа: 80x8 RIR1"))
+
+        val proposal = AiTemplateProposal("Спина 45 мин", "Толщина и ширина", listOf(AiExerciseProposal("Подтягивания", 4, 6, 10, 120)))
+        val parsed = AiTemplateProposal.fromJson(proposal.toJson())
+        assertNotNull(parsed)
+        assertEquals("Спина 45 мин", parsed!!.name)
+        assertEquals(1, parsed.exercises.size)
+    }
+}

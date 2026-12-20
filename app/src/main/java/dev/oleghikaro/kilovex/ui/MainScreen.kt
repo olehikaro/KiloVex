@@ -1,0 +1,124 @@
+package dev.oleghikaro.kilovex.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import dev.oleghikaro.kilovex.AppGraph
+import dev.oleghikaro.kilovex.ui.atlas.AtlasScreen
+import dev.oleghikaro.kilovex.ui.coach.CoachScreen
+import dev.oleghikaro.kilovex.ui.settings.SettingsScreen
+import dev.oleghikaro.kilovex.ui.stats.StatsScreen
+import dev.oleghikaro.kilovex.ui.theme.KiloColors
+import dev.oleghikaro.kilovex.ui.workout.WorkoutScreen
+import kotlinx.coroutines.launch
+
+private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
+    WORKOUT("workout", "Треня", Icons.Default.FitnessCenter),
+    ATLAS("atlas", "Атлас", Icons.Default.AccessibilityNew),
+    STATS("stats", "Прогресс", Icons.Default.ShowChart),
+    COACH("coach", "Тренер", Icons.Default.AutoAwesome),
+    SETTINGS("settings", "Профиль", Icons.Default.Person)
+}
+
+@Composable
+fun MainScreen(graph: AppGraph) {
+    val ready by graph.ready.collectAsState()
+    if (!ready) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(KiloColors.AmoledBlack),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = KiloColors.Crimson)
+        }
+        return
+    }
+
+    val navController = rememberNavController()
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route ?: Dest.WORKOUT.route
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun showToast(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    Scaffold(
+        containerColor = KiloColors.AmoledBlack,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            NavigationBar(containerColor = KiloColors.Surface) {
+                Dest.entries.forEach { dest ->
+                    NavigationBarItem(
+                        selected = currentRoute == dest.route,
+                        onClick = {
+                            if (currentRoute != dest.route) {
+                                navController.navigate(dest.route) {
+                                    popUpTo(Dest.WORKOUT.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        },
+                        icon = { Icon(dest.icon, dest.label) },
+                        label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = KiloColors.Crimson,
+                            selectedTextColor = KiloColors.Crimson,
+                            unselectedIconColor = KiloColors.TextMuted,
+                            unselectedTextColor = KiloColors.TextMuted,
+                            indicatorColor = KiloColors.Crimson.copy(alpha = 0.16f)
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            NavHost(navController = navController, startDestination = Dest.WORKOUT.route) {
+                composable(Dest.WORKOUT.route) { WorkoutScreen(graph) }
+                composable(Dest.ATLAS.route) { AtlasScreen(graph) }
+                composable(Dest.STATS.route) { StatsScreen(graph) }
+                composable(Dest.COACH.route) {
+                    CoachScreen(
+                        graph = graph,
+                        onOpenSettings = { navController.navigate(Dest.SETTINGS.route) { launchSingleTop = true } },
+                        onMessageToast = ::showToast
+                    )
+                }
+                composable(Dest.SETTINGS.route) {
+                    SettingsScreen(graph = graph, onToast = ::showToast)
+                }
+            }
+        }
+    }
+}
