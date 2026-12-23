@@ -90,7 +90,8 @@ data class TemplateExerciseEntity(
     val targetRepsMin: Int = 8,
     val targetRepsMax: Int = 12,
     val restSeconds: Int = 90,
-    val supersetGroup: Int? = null
+    val supersetGroup: Int? = null,
+    val targetWeightKg: Double = 0.0
 )
 
 @Entity(tableName = "workout_sessions")

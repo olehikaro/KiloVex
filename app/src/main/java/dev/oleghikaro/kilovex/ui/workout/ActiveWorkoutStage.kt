@@ -49,15 +49,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,9 +93,14 @@ fun ActiveQueueStage(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val rowHeightPx = with(density) { 78.dp.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+    val gapPx = with(density) { 10.dp.toPx() }
+    var rowHeightPx by remember { mutableFloatStateOf(with(density) { 78.dp.toPx() }) }
     var draggingExId by remember { mutableStateOf<Long?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val latestExerciseIds by rememberUpdatedState(exerciseIds)
+    val latestOnSwapIndices by rememberUpdatedState(onSwapIndices)
 
     val nextUnfinishedId = remember(exerciseIds, allSets) {
         exerciseIds.firstOrNull { id ->
@@ -100,168 +110,175 @@ fun ActiveQueueStage(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 12.dp,
-                bottom = (16 + bottomOverlayPaddingDp).dp
-            ),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState, enabled = draggingExId == null)
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 12.dp,
+                    bottom = (16 + bottomOverlayPaddingDp).dp
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (exerciseIds.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.FitnessCenter, null, tint = KiloColors.TextMuted.copy(alpha = 0.5f), modifier = Modifier.size(36.dp))
-                        Text("Добавь упражнения, чтобы начать", fontSize = 14.sp, color = KiloColors.TextMuted)
-                    }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.FitnessCenter, null, tint = KiloColors.TextMuted.copy(alpha = 0.5f), modifier = Modifier.size(36.dp))
+                    Text("Добавь упражнения, чтобы начать", fontSize = 14.sp, color = KiloColors.TextMuted)
                 }
             } else {
-                item {
-                    Text(
-                        "ПОТЯНИ ЗА «≡», ЧТОБЫ ПОМЕНЯТЬ ПОРЯДОК",
-                        style = KiloColors.SectionCaps,
-                        fontSize = 10.sp
-                    )
-                }
+                Text(
+                    "ПОТЯНИ ЗА «≡», ЧТОБЫ ПОМЕНЯТЬ ПОРЯДОК",
+                    style = KiloColors.SectionCaps,
+                    fontSize = 10.sp
+                )
 
-                itemsIndexed(exerciseIds, key = { _, id -> id }) { idx, exId ->
-                    val ex = exById[exId]
-                    val exSets = allSets.filter { it.exerciseId == exId }
-                    val doneCount = exSets.count { it.isCompleted }
-                    val totalCount = exSets.size
-                    val allDone = totalCount > 0 && doneCount == totalCount
-                    val isDragging = draggingExId == exId
+                exerciseIds.forEachIndexed { idx, exId ->
+                    key(exId) {
+                        val ex = exById[exId]
+                        val exSets = allSets.filter { it.exerciseId == exId }
+                        val doneCount = exSets.count { it.isCompleted }
+                        val totalCount = exSets.size
+                        val allDone = totalCount > 0 && doneCount == totalCount
+                        val isDragging = draggingExId == exId
 
-                    Surface(
-                        color = if (isDragging) Color(0xFF1E2638) else KiloColors.Card,
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = if (isDragging) 12.dp else 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(if (isDragging) 10f else 0f)
-                            .graphicsLayer {
-                                translationY = if (isDragging) dragOffsetY else 0f
-                                scaleX = if (isDragging) 1.02f else 1f
-                                scaleY = if (isDragging) 1.02f else 1f
-                            }
-                            .border(
-                                1.dp,
-                                when {
-                                    isDragging -> KiloColors.Crimson
-                                    allDone -> KiloColors.Mint.copy(alpha = 0.45f)
-                                    else -> KiloColors.Hairline
-                                },
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable { onOpenExercise(exId) }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Drag handle
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .pointerInput(exId, exerciseIds.size) {
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                draggingExId = exId
-                                                dragOffsetY = 0f
-                                            },
-                                            onDragEnd = {
-                                                draggingExId = null
-                                                dragOffsetY = 0f
-                                            },
-                                            onDragCancel = {
-                                                draggingExId = null
-                                                dragOffsetY = 0f
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragOffsetY += dragAmount.y
-                                                val curIdx = exerciseIds.indexOf(exId)
-                                                if (curIdx >= 0) {
-                                                    if (dragOffsetY > rowHeightPx * 0.65f && curIdx < exerciseIds.lastIndex) {
-                                                        onSwapIndices(curIdx, curIdx + 1)
-                                                        dragOffsetY -= rowHeightPx
-                                                    } else if (dragOffsetY < -rowHeightPx * 0.65f && curIdx > 0) {
-                                                        onSwapIndices(curIdx, curIdx - 1)
-                                                        dragOffsetY += rowHeightPx
-                                                    }
-                                                }
-                                            }
-                                        )
+                        Surface(
+                            color = if (isDragging) Color(0xFF1E2638) else KiloColors.Card,
+                            shape = RoundedCornerShape(14.dp),
+                            shadowElevation = if (isDragging) 12.dp else 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    if (size.height > 0) rowHeightPx = size.height.toFloat() + gapPx
+                                }
+                                .zIndex(if (isDragging) 10f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
+                                .border(
+                                    1.dp,
+                                    when {
+                                        isDragging -> KiloColors.Crimson
+                                        allDone -> KiloColors.Mint.copy(alpha = 0.45f)
+                                        else -> KiloColors.Hairline
                                     },
-                                contentAlignment = Alignment.Center
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onOpenExercise(exId) }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.DragHandle,
-                                    "Перетащить",
-                                    tint = if (isDragging) KiloColors.Crimson else KiloColors.TextMuted,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            ExerciseThumb(ex?.imageUrlsCsv.orEmpty(), ex?.name.orEmpty(), size = 46.dp)
-
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    ex?.name ?: "Упражнение",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
-                                    fontSize = 11.sp,
-                                    color = if (allDone) KiloColors.Mint else KiloColors.TextMuted,
-                                    maxLines = 1
-                                )
-                            }
-
-                            if (allDone) {
+                                // Drag handle — reads latestExerciseIds via rememberUpdatedState so swaps never go stale
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(KiloColors.Mint.copy(alpha = 0.16f))
-                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                        .size(38.dp)
+                                        .pointerInput(exId) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    draggingExId = exId
+                                                    dragOffsetY = 0f
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragEnd = {
+                                                    draggingExId = null
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDragCancel = {
+                                                    draggingExId = null
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount.y
+                                                    val list = latestExerciseIds
+                                                    val curIdx = list.indexOf(exId)
+                                                    val step = rowHeightPx.coerceAtLeast(48f)
+                                                    if (curIdx >= 0) {
+                                                        if (dragOffsetY > step * 0.55f && curIdx < list.lastIndex) {
+                                                            latestOnSwapIndices(curIdx, curIdx + 1)
+                                                            dragOffsetY -= step
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        } else if (dragOffsetY < -step * 0.55f && curIdx > 0) {
+                                                            latestOnSwapIndices(curIdx, curIdx - 1)
+                                                            dragOffsetY += step
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Check, null, tint = KiloColors.Mint, modifier = Modifier.size(14.dp))
+                                    Icon(
+                                        Icons.Default.DragHandle,
+                                        "Перетащить",
+                                        tint = if (isDragging) KiloColors.Crimson else KiloColors.TextMuted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                            } else {
-                                Text(
-                                    "${idx + 1}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KiloColors.TextMuted
-                                )
+
+                                ExerciseThumb(ex?.imageUrlsCsv.orEmpty(), ex?.name.orEmpty(), size = 46.dp)
+
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        ex?.name ?: "Упражнение",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
+                                        fontSize = 11.sp,
+                                        color = if (allDone) KiloColors.Mint else KiloColors.TextMuted,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                if (allDone) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(KiloColors.Mint.copy(alpha = 0.16f))
+                                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Check, null, tint = KiloColors.Mint, modifier = Modifier.size(14.dp))
+                                    }
+                                } else {
+                                    Text(
+                                        "${idx + 1}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KiloColors.TextMuted
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, null, tint = KiloColors.TextMuted, modifier = Modifier.size(20.dp))
                             }
-                            Icon(Icons.Default.ChevronRight, null, tint = KiloColors.TextMuted, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
 
-            item {
-                FilledTonalButton(
-                    onClick = onAddExercise,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Добавить упражнение", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                }
+            FilledTonalButton(
+                onClick = onAddExercise,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Добавить упражнение", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             }
         }
 
@@ -485,7 +502,8 @@ fun FocusedExerciseStage(
                 onUpdateSet = onUpdateSet,
                 onToggleComplete = onToggleComplete,
                 onDeleteSet = {},
-                onAddSet = onAddSet
+                onAddSet = onAddSet,
+                showHeader = false
             )
         }
 

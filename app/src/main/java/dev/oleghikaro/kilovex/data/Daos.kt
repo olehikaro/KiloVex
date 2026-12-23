@@ -253,6 +253,9 @@ interface WorkoutDao {
     @Delete
     suspend fun deleteSession(session: WorkoutSessionEntity)
 
+    @Query("DELETE FROM workout_sessions WHERE id = :sessionId")
+    suspend fun deleteSessionById(sessionId: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSet(set: WorkoutSetEntity): Long
 

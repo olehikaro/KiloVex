@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,12 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
+import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.components.CategorizedExercisePicker
 import dev.oleghikaro.kilovex.ui.components.ExerciseThumb
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
@@ -68,7 +73,8 @@ data class PlannedExerciseDraft(
     val targetSets: Int = 3,
     val targetRepsMin: Int = 8,
     val targetRepsMax: Int = 12,
-    val restSeconds: Int = 90
+    val restSeconds: Int = 90,
+    val targetWeightKg: Double = 0.0
 )
 
 data class DayDraft(
@@ -110,7 +116,11 @@ fun ProgramBuilderScreen(
                 val items = allTemplateItems
                     .filter { it.templateId == t.id }
                     .sortedBy { it.sortOrder }
-                    .map { PlannedExerciseDraft(it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds) }
+                    .map {
+                        PlannedExerciseDraft(
+                            it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds, it.targetWeightKg
+                        )
+                    }
                 t.programName to listOf(DayDraft(t.id, t.name, t.description, items))
             }
             is ProgramBuilderTarget.EditProgram -> {
@@ -121,7 +131,11 @@ fun ProgramBuilderScreen(
                     val items = allTemplateItems
                         .filter { it.templateId == t.id }
                         .sortedBy { it.sortOrder }
-                        .map { PlannedExerciseDraft(it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds) }
+                        .map {
+                            PlannedExerciseDraft(
+                                it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds, it.targetWeightKg
+                            )
+                        }
                     DayDraft(t.id, t.name, t.description, items)
                 }.ifEmpty { listOf(DayDraft(name = "День 1")) }
                 target.programName to drafts
@@ -437,6 +451,14 @@ fun ProgramBuilderScreen(
                                 d.copy(exercises = m)
                             }
                         },
+                        targetWeightKg = item.targetWeightKg,
+                        onChangeWeight = { newW ->
+                            updateCurrentDay { d ->
+                                val m = d.exercises.toMutableList()
+                                m[idx] = item.copy(targetWeightKg = newW)
+                                d.copy(exercises = m)
+                            }
+                        },
                         onRemove = {
                             updateCurrentDay { d ->
                                 val m = d.exercises.toMutableList()
@@ -525,8 +547,46 @@ fun PlannedExerciseRow(
     onMoveDown: () -> Unit,
     onChangeSets: (Int) -> Unit,
     onRemove: () -> Unit,
-    showReorderArrows: Boolean = true
+    showReorderArrows: Boolean = true,
+    targetWeightKg: Double = 0.0,
+    onChangeWeight: ((Double) -> Unit)? = null
 ) {
+    var editingWeight by remember { mutableStateOf(false) }
+    if (editingWeight && onChangeWeight != null) {
+        val maxW = TrainingMath.maxRealisticWeightKg(exercise?.name.orEmpty(), exercise?.equipment.orEmpty())
+        var wDraft by remember(targetWeightKg) {
+            mutableStateOf(if (targetWeightKg > 0.0) TrainingMath.formatWeight(targetWeightKg) else "")
+        }
+        AlertDialog(
+            onDismissRequest = { editingWeight = false },
+            containerColor = KiloColors.Surface,
+            title = { Text("Целевой вес, кг", color = Color.White, fontSize = 16.sp) },
+            text = {
+                OutlinedTextField(
+                    value = wDraft,
+                    onValueChange = { wDraft = it.replace(',', '.') },
+                    placeholder = { Text("0 — подставить из прошлых тренировок", fontSize = 12.sp) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = wDraft.trim().toDoubleOrNull() ?: 0.0
+                    onChangeWeight(TrainingMath.sanitizeWeight(parsed, maxW))
+                    editingWeight = false
+                }) {
+                    Text("Сохранить", color = KiloColors.Mint, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingWeight = false }) {
+                    Text("Отмена", color = KiloColors.TextSecondary)
+                }
+            }
+        )
+    }
     Surface(
         color = KiloColors.Card,
         shape = RoundedCornerShape(14.dp),
@@ -586,6 +646,30 @@ fun PlannedExerciseRow(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Default.Add, null, tint = KiloColors.TextSecondary, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    if (targetWeightKg > 0.0 || onChangeWeight != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (targetWeightKg > 0.0) KiloColors.Sky.copy(alpha = 0.14f) else KiloColors.CardElevated
+                                )
+                                .border(
+                                    1.dp,
+                                    if (targetWeightKg > 0.0) KiloColors.Sky.copy(alpha = 0.4f) else KiloColors.Hairline,
+                                    RoundedCornerShape(7.dp)
+                                )
+                                .clickable(enabled = onChangeWeight != null) { editingWeight = true }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                if (targetWeightKg > 0.0) "${TrainingMath.formatWeight(targetWeightKg)} кг" else "+ вес",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (targetWeightKg > 0.0) KiloColors.Sky else KiloColors.TextMuted,
+                                maxLines = 1
+                            )
                         }
                     }
                     if (!exercise?.resistanceProfile.isNullOrBlank()) {

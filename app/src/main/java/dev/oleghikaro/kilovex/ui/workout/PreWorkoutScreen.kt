@@ -123,7 +123,11 @@ fun PreWorkoutScreen(
             val loaded = allTemplateItems
                 .filter { it.templateId == tId }
                 .sortedBy { it.sortOrder }
-                .map { PlannedExerciseDraft(it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds) }
+                .map {
+                    PlannedExerciseDraft(
+                        it.exerciseId, it.targetSets, it.targetRepsMin, it.targetRepsMax, it.restSeconds, it.targetWeightKg
+                    )
+                }
             planned.addAll(loaded)
             baselineList = loaded
         } else {
@@ -419,7 +423,11 @@ fun PreWorkoutScreen(
                             planned[idx] = item.copy(targetSets = (item.targetSets + delta).coerceIn(1, 10))
                         },
                         onRemove = { planned.removeAt(idx) },
-                        showReorderArrows = false
+                        showReorderArrows = false,
+                        targetWeightKg = item.targetWeightKg,
+                        onChangeWeight = { newW ->
+                            planned[idx] = item.copy(targetWeightKg = newW)
+                        }
                     )
                 }
 

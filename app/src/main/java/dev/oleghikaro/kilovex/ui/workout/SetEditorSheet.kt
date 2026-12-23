@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +76,7 @@ fun SetEditorSheetContent(
     useLbs: Boolean,
     onToggleUnit: (Boolean) -> Unit,
     onSave: (weightKg: Double, reps: Int, setType: String, rir: Int?) -> Unit,
+    onComplete: (weightKg: Double, reps: Int, setType: String, rir: Int?) -> Unit,
     onDelete: () -> Unit
 ) {
     val maxWeightKg = remember(exercise.name, exercise.equipment) {
@@ -190,7 +193,7 @@ fun SetEditorSheetContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Вес, $unitLabel",
+                        if (exercise.equipment.equals("Свой вес", ignoreCase = true)) "Доп. вес, $unitLabel" else "Вес, $unitLabel",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = KiloColors.TextPrimary
@@ -481,17 +484,44 @@ fun SetEditorSheetContent(
             }
         }
 
-        Button(
-            onClick = {
-                val safeWeight = TrainingMath.sanitizeWeight(weightKg, maxWeightKg)
-                val safeReps = TrainingMath.sanitizeReps(reps)
-                onSave(safeWeight, safeReps, currentEffort.setType, currentEffort.rir)
-            },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF07090D))
+        val canComplete = currentEffort.setType == "W" || reps > 0
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Готово", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            OutlinedButton(
+                onClick = {
+                    val safeWeight = TrainingMath.sanitizeWeight(weightKg, maxWeightKg)
+                    val safeReps = TrainingMath.sanitizeReps(reps)
+                    onSave(safeWeight, safeReps, currentEffort.setType, currentEffort.rir)
+                },
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Сохранить", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+            }
+            Button(
+                onClick = {
+                    val safeWeight = TrainingMath.sanitizeWeight(weightKg, maxWeightKg)
+                    val safeReps = TrainingMath.sanitizeReps(reps)
+                    onComplete(safeWeight, safeReps, currentEffort.setType, currentEffort.rir)
+                },
+                enabled = canComplete,
+                modifier = Modifier.weight(1.35f).height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KiloColors.Mint,
+                    contentColor = Color(0xFF06130E)
+                )
+            ) {
+                Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (set.isCompleted) "Обновить" else "Выполнил",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
         }
     }
 }

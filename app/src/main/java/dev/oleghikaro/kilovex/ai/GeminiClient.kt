@@ -37,6 +37,7 @@ data class AiTemplateProposal(
                     put("repsMin", e.repsMin)
                     put("repsMax", e.repsMax)
                     put("restSeconds", e.restSeconds)
+                    if (e.weightKg > 0.0) put("weightKg", e.weightKg)
                 })
             }
         })
@@ -55,7 +56,10 @@ data class AiTemplateProposal(
                             sets = eo.optInt("sets", 3).coerceIn(1, 10),
                             repsMin = eo.optInt("repsMin", 8).coerceIn(1, 50),
                             repsMax = eo.optInt("repsMax", 12).coerceIn(1, 60),
-                            restSeconds = eo.optInt("restSeconds", 90).coerceIn(30, 300)
+                            restSeconds = eo.optInt("restSeconds", 90).coerceIn(30, 300),
+                            weightKg = eo.optDouble("weightKg", 0.0).let {
+                                if (it.isNaN() || it.isInfinite()) 0.0 else it.coerceIn(0.0, 500.0)
+                            }
                         )
                     )
                 }
@@ -74,7 +78,8 @@ data class AiExerciseProposal(
     val sets: Int,
     val repsMin: Int,
     val repsMax: Int,
-    val restSeconds: Int
+    val restSeconds: Int,
+    val weightKg: Double = 0.0
 )
 
 data class AiProgramProposal(
@@ -139,6 +144,7 @@ class GeminiClient(private val context: Context) {
         Используй понятное форматирование (короткие списки, жирный шрифт для ключевых выводов). Не пиши воду.
         Когда пользователь просит составить тренировку или подборку упражнений на 1 день — обязательно вызови инструмент create_workout_template с конкретными упражнениями на русском языке, подходами, диапазоном повторений и отдыхом.
         Когда пользователь просит составить полноценную программу/сплит на несколько дней (2–6 дней, PPL, Верх/Низ, домашняя программа и т.п.) — обязательно вызови create_workout_program со всеми днями и упражнениями, учитывая указанный пользователем инвентарь (зал, гантели, гиря, резинки, свой вес без инвентаря).
+        Если пользователь указал рабочие веса или просит прогрессию/корректировку весов в плане — обязательно передавай поле weightKg (число в кг) для каждого упражнения с отягощением.
         В тексте кратко объясни структуру и почему выбраны именно эти упражнения.
         НИКОГДА не выводи JSON, код или блоки ```json в тексте ответа — для составления тренировки или программы ВСЕГДА вызывай инструмент create_workout_template или create_workout_program.
     """.trimIndent()
@@ -433,6 +439,7 @@ class GeminiClient(private val context: Context) {
                             put("repsMin", JSONObject().put("type", "INTEGER").put("description", "Минимум повторений"))
                             put("repsMax", JSONObject().put("type", "INTEGER").put("description", "Максимум повторений"))
                             put("restSeconds", JSONObject().put("type", "INTEGER").put("description", "Отдых между подходами в секундах"))
+                            put("weightKg", JSONObject().put("type", "NUMBER").put("description", "Целевой рабочий вес в кг (если пользователь указал вес или просит прогрессию)"))
                         })
                         put("required", JSONArray().put("name").put("sets").put("repsMin").put("repsMax"))
                     })
@@ -507,7 +514,10 @@ class GeminiClient(private val context: Context) {
                             sets = o.optInt("sets", 3).coerceIn(1, 10),
                             repsMin = o.optInt("repsMin", 8).coerceIn(1, 50),
                             repsMax = o.optInt("repsMax", 12).coerceIn(1, 60),
-                            restSeconds = o.optInt("restSeconds", 90).coerceIn(30, 300)
+                            restSeconds = o.optInt("restSeconds", 90).coerceIn(30, 300),
+                            weightKg = o.optDouble("weightKg", 0.0).let {
+                                if (it.isNaN() || it.isInfinite()) 0.0 else it.coerceIn(0.0, 500.0)
+                            }
                         )
                     )
                 }

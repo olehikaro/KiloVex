@@ -26,8 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,11 +75,14 @@ data class SessionExerciseBioSummary(
     val totalReps: Int,
     val bestWeightKg: Double,
     val bestReps: Int,
+    val best1RmKg: Double,
     val totalVolumeKg: Double,
-    val primaryMusclesRu: List<String>
+    val primaryMusclesRu: List<String>,
+    val sets: List<WorkoutSetEntity> = emptyList()
 )
 
 data class WorkoutResultsData(
+    val sessionId: Long,
     val sessionTitle: String,
     val startedAt: Long,
     val durationSec: Long,
@@ -103,29 +109,36 @@ data class WorkoutResultsData(
             val load = TrainingMath.computeMuscleLoad(working, muscleLinks)
             val intensities = load.mapValues { (_, eff) -> TrainingMath.intensityForWorkoutSets(eff) }
             val volume = TrainingMath.computeSessionVolume(completed)
-            val duration = session.durationSeconds.coerceAtLeast(1L)
+            // Clamp denominator to >= 60s so ultra-short test workouts don't display absurd t/h (e.g. 1080 t/h)
+            val duration = session.durationSeconds.coerceAtLeast(60L)
             val hours = duration / 3600.0
             val tonsPerHour = if (hours > 0.0) (volume / 1000.0) / hours else 0.0
             val linksByEx = muscleLinks.groupBy { it.exerciseId }
 
-            val summaries = working.groupBy { it.exerciseId }.mapNotNull { (exId, exSets) ->
+            val summaries = completed.groupBy { it.exerciseId }.mapNotNull { (exId, exAllSets) ->
                 val ex = exercisesById[exId] ?: return@mapNotNull null
-                val best = exSets.maxByOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: exSets.first()
+                val sortedSets = exAllSets.sortedBy { it.setNumber }
+                val exWorking = sortedSets.filter { it.setType != "W" && it.reps > 0 }
+                val refSets = exWorking.ifEmpty { sortedSets }
+                val best = refSets.maxByOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: sortedSets.first()
                 val primNames = linksByEx[exId].orEmpty()
                     .filter { it.role == "PRIMARY" }
                     .mapNotNull { SeedData.muscleNameMap[it.muscleId] }
                 SessionExerciseBioSummary(
                     exercise = ex,
-                    setsCount = exSets.size,
-                    totalReps = exSets.sumOf { it.reps },
+                    setsCount = exWorking.size.takeIf { it > 0 } ?: sortedSets.size,
+                    totalReps = exWorking.sumOf { it.reps },
                     bestWeightKg = best.weightKg,
                     bestReps = best.reps,
-                    totalVolumeKg = exSets.sumOf { TrainingMath.computeSetVolume(it.weightKg, it.reps, it.setType) },
-                    primaryMusclesRu = primNames
+                    best1RmKg = TrainingMath.epley1RM(best.weightKg, best.reps),
+                    totalVolumeKg = sortedSets.sumOf { TrainingMath.computeSetVolume(it.weightKg, it.reps, it.setType) },
+                    primaryMusclesRu = primNames,
+                    sets = sortedSets
                 )
             }
 
             return WorkoutResultsData(
+                sessionId = session.id,
                 sessionTitle = session.title,
                 startedAt = session.startedAt,
                 durationSec = session.durationSeconds,
@@ -149,9 +162,11 @@ data class WorkoutResultsData(
 fun WorkoutResultsScreen(
     data: WorkoutResultsData,
     onDone: () -> Unit,
-    onAskAi: ((String) -> Unit)? = null
+    onAskAi: ((String) -> Unit)? = null,
+    onDeleteSession: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    var showConfirmDelete by remember { mutableStateOf(false) }
     var cameraCmd by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var cmdNonce by remember { mutableIntStateOf(0) }
 
@@ -222,11 +237,55 @@ fun WorkoutResultsScreen(
         }
         if (data.exerciseSummaries.isNotEmpty()) {
             appendLine()
-            appendLine("Биомеханика:")
+            appendLine("Упражнения и подходы:")
             data.exerciseSummaries.forEach { s ->
-                appendLine("• ${s.exercise.name}: ${s.setsCount} подх., лучш. ${TrainingMath.formatWeight(s.bestWeightKg)}×${s.bestReps} (${s.exercise.resistanceProfile.ifBlank { "Равномерно" }})")
+                appendLine("• ${s.exercise.name} (${s.exercise.resistanceProfile.ifBlank { "Равномерно" }})")
+                s.sets.forEach { ws ->
+                    val typeTag = when (ws.setType) {
+                        "W" -> "Р"
+                        "D" -> "Д"
+                        "F" -> "О"
+                        else -> "#${ws.setNumber}"
+                    }
+                    val loadTxt = if (ws.weightKg > 0.0) {
+                        "${TrainingMath.formatWeight(ws.weightKg)}×${ws.reps}"
+                    } else {
+                        "Свой вес × ${ws.reps}"
+                    }
+                    val rirTxt = ws.rir?.let { " · RIR $it" }.orEmpty()
+                    val prTxt = if (ws.isPR) " · ЛР" else ""
+                    appendLine("  $typeTag: $loadTxt$rirTxt$prTxt")
+                }
             }
         }
+    }
+
+    if (showConfirmDelete && onDeleteSession != null) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDelete = false },
+            containerColor = KiloColors.Surface,
+            title = { Text("Удалить тренировку?", color = Color.White) },
+            text = {
+                Text(
+                    "«${data.sessionTitle}» ($dateStr) и все её подходы будут удалены без возможности восстановления.",
+                    color = KiloColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmDelete = false
+                    onDeleteSession()
+                }) {
+                    Text("Удалить", color = KiloColors.Crimson, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDelete = false }) {
+                    Text("Отмена", color = KiloColors.TextSecondary)
+                }
+            }
+        )
     }
 
     Column(
@@ -243,7 +302,7 @@ fun WorkoutResultsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 IconButton(onClick = onDone) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color.White)
                 }
@@ -252,16 +311,23 @@ fun WorkoutResultsScreen(
                     Text("${data.sessionTitle} · $dateStr", fontSize = 11.sp, color = KiloColors.TextMuted)
                 }
             }
-            Text(
-                "Готово",
-                color = KiloColors.Crimson,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onDone() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onDeleteSession != null) {
+                    IconButton(onClick = { showConfirmDelete = true }) {
+                        Icon(Icons.Default.DeleteOutline, "Удалить тренировку", tint = KiloColors.Crimson.copy(alpha = 0.85f))
+                    }
+                }
+                Text(
+                    "Готово",
+                    color = KiloColors.Crimson,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onDone() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
 
@@ -509,8 +575,15 @@ fun WorkoutResultsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(ex.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color.White)
+                                val bestLabel = if (summary.bestWeightKg > 0.0) {
+                                    "${TrainingMath.formatWeight(summary.bestWeightKg)}×${summary.bestReps}"
+                                } else {
+                                    "Свой вес × ${summary.bestReps}"
+                                }
                                 Text(
-                                    "${summary.setsCount} подх. · лучш. ${TrainingMath.formatWeight(summary.bestWeightKg)}×${summary.bestReps} · ${summary.totalReps} повт.",
+                                    "Тоннаж ${TrainingMath.formatWeight(summary.totalVolumeKg)} кг" +
+                                        (if (summary.best1RmKg > 0.0) " · 1ПМ ${TrainingMath.formatWeight(summary.best1RmKg)} кг" else "") +
+                                        " · лучш. $bestLabel",
                                     fontSize = 12.sp,
                                     color = KiloColors.TextMuted
                                 )
@@ -524,6 +597,75 @@ fun WorkoutResultsScreen(
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Text(ex.resistanceProfile, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = pColor)
+                                }
+                            }
+                        }
+
+                        if (summary.sets.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KiloColors.CardElevated)
+                                    .border(1.dp, KiloColors.Hairline, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                summary.sets.forEach { ws ->
+                                    val (badge, badgeColor) = when (ws.setType) {
+                                        "W" -> "Р" to KiloColors.Amber
+                                        "D" -> "Д" to KiloColors.Sky
+                                        "F" -> "О" to KiloColors.Crimson
+                                        else -> "#${ws.setNumber}" to KiloColors.TextSecondary
+                                    }
+                                    val loadTxt = if (ws.weightKg > 0.0) {
+                                        "${TrainingMath.formatWeight(ws.weightKg)} кг × ${ws.reps}"
+                                    } else {
+                                        "Свой вес × ${ws.reps}"
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(badgeColor.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(badge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeColor)
+                                            }
+                                            Text(
+                                                loadTxt,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (ws.setType == "W") KiloColors.TextSecondary else Color.White
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            ws.rir?.let {
+                                                Text("RIR $it", fontSize = 11.sp, color = KiloColors.TextMuted)
+                                            }
+                                            if (ws.isPR) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(KiloColors.Mint.copy(alpha = 0.18f))
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text("ЛР", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = KiloColors.Mint)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

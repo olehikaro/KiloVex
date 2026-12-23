@@ -169,6 +169,14 @@ fun WorkoutScreen(
             onAskAi = { prompt ->
                 finishResults = null
                 onAskAi(prompt)
+            },
+            onDeleteSession = {
+                val sId = finishResults!!.sessionId
+                finishResults = null
+                scope.launch {
+                    graph.db.workoutDao().deleteSessionById(sId)
+                    onToast("Тренировка удалена")
+                }
             }
         )
         return
@@ -203,7 +211,8 @@ fun WorkoutScreen(
                                 targetSets = ex.targetSets,
                                 targetRepsMin = ex.targetRepsMin,
                                 targetRepsMax = ex.targetRepsMax,
-                                restSeconds = ex.restSeconds
+                                restSeconds = ex.restSeconds,
+                                targetWeightKg = ex.targetWeightKg
                             )
                         }
                         tpl to items
@@ -253,7 +262,8 @@ fun WorkoutScreen(
                                     targetSets = p.targetSets,
                                     targetRepsMin = p.targetRepsMin,
                                     targetRepsMax = p.targetRepsMax,
-                                    restSeconds = p.restSeconds
+                                    restSeconds = p.restSeconds,
+                                    targetWeightKg = p.targetWeightKg
                                 )
                             }
                             graph.db.templateDao().saveTemplateWithExercises(existingTpl, updatedItems)
@@ -276,12 +286,13 @@ fun WorkoutScreen(
                         val maxKg = TrainingMath.maxRealisticWeightKg(ex?.name.orEmpty(), ex?.equipment.orEmpty())
                         for (n in 1..item.targetSets) {
                             val hint = prev.getOrNull(n - 1) ?: prev.lastOrNull() ?: fallback
+                            val plannedWeight = item.targetWeightKg.takeIf { it > 0.0 } ?: (hint?.weightKg ?: 0.0)
                             setsToInsert.add(
                                 WorkoutSetEntity(
                                     sessionId = sId,
                                     exerciseId = item.exerciseId,
                                     setNumber = n,
-                                    weightKg = TrainingMath.sanitizeWeight(hint?.weightKg ?: 0.0, maxKg),
+                                    weightKg = TrainingMath.sanitizeWeight(plannedWeight, maxKg),
                                     reps = TrainingMath.sanitizeReps(hint?.reps ?: item.targetRepsMin),
                                     setType = "N",
                                     isCompleted = false,
@@ -328,6 +339,12 @@ fun WorkoutScreen(
                     exercisesById = exById,
                     muscleLinks = muscleLinks
                 )
+            },
+            onDeleteSession = { s ->
+                scope.launch {
+                    graph.db.workoutDao().deleteSessionById(s.id)
+                    onToast("Тренировка удалена")
+                }
             }
         )
     } else {
@@ -653,6 +670,28 @@ fun WorkoutScreen(
                     scope.launch {
                         graph.db.workoutDao().updateSet(
                             ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir)
+                        )
+                    }
+                },
+                onComplete = { wKg, reps, type, rir ->
+                    editingSetPair = null
+                    scope.launch {
+                        if (type != "W" && reps <= 0) {
+                            onToast("Укажи количество повторений (> 0)")
+                            return@launch
+                        }
+                        var isPr = false
+                        if (type != "W" && reps > 0) {
+                            if (wKg > 0) {
+                                val history = graph.db.workoutDao().getHistoricalWorkingSets(ws.exerciseId, ws.sessionId)
+                                val prev1RM = history.maxOfOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: 0.0
+                                val prevMaxW = history.maxOfOrNull { it.weightKg } ?: 0.0
+                                isPr = TrainingMath.isNewPR(wKg, reps, type, prev1RM, prevMaxW)
+                            }
+                            RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex.name)
+                        }
+                        graph.db.workoutDao().updateSet(
+                            ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir, isCompleted = true, isPR = isPr)
                         )
                     }
                 },
@@ -1391,7 +1430,8 @@ internal fun ActiveExerciseCard(
     onUpdateSet: (WorkoutSetEntity) -> Unit,
     onToggleComplete: (WorkoutSetEntity) -> Unit,
     onDeleteSet: (WorkoutSetEntity) -> Unit,
-    onAddSet: () -> Unit
+    onAddSet: () -> Unit,
+    showHeader: Boolean = true
 ) {
     var editingNote by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -1407,6 +1447,7 @@ internal fun ActiveExerciseCard(
             .border(1.dp, stripeColor?.copy(alpha = 0.7f) ?: KiloColors.Hairline, RoundedCornerShape(16.dp))
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showHeader) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -1477,6 +1518,7 @@ internal fun ActiveExerciseCard(
                         )
                     }
                 }
+            }
             }
 
             if (editingNote) {

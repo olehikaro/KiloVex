@@ -14,6 +14,7 @@ import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.ExerciseMatcher
 import dev.oleghikaro.kilovex.domain.MuscleIntensity
 import dev.oleghikaro.kilovex.domain.TrainingMath
+import dev.oleghikaro.kilovex.ui.workout.WorkoutResultsData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -282,5 +283,67 @@ class TrainingMathTest {
         assertTrue(ids.contains("quads"))
         assertTrue(ids.contains("glutes"))
         assertTrue(ids.contains("calves"))
+    }
+
+    @Test
+    fun aiExerciseProposal_weightKgRoundTripAndExtraction() {
+        val tpl = AiTemplateProposal(
+            name = "Сила груди",
+            description = "Прогрессия",
+            exercises = listOf(
+                AiExerciseProposal("Жим штанги лёжа", 4, 6, 8, 120, weightKg = 82.5),
+                AiExerciseProposal("Отжимания от пола", 3, 12, 15, 60)
+            )
+        )
+        val parsed = AiTemplateProposal.fromJson(tpl.toJson())
+        assertNotNull(parsed)
+        assertEquals(82.5, parsed!!.exercises[0].weightKg, 0.01)
+        assertEquals(0.0, parsed.exercises[1].weightKg, 0.01)
+
+        val fenced = """
+            ```json
+            {
+              "name": "Грудь + прогрессия",
+              "exercises": [
+                { "name": "Жим лёжа", "sets": 4, "repsMin": 6, "repsMax": 8, "restSeconds": 120, "weightKg": 82.5 }
+              ]
+            }
+            ```
+        """.trimIndent()
+        val ext = GeminiClient.extractProposalFromText(fenced)
+        assertNotNull(ext.proposalJson)
+        val extParsed = AiTemplateProposal.fromJson(ext.proposalJson!!)
+        assertNotNull(extParsed)
+        assertEquals(82.5, extParsed!!.exercises[0].weightKg, 0.01)
+    }
+
+    @Test
+    fun workoutResults_keepsAllSetsIncludingWarmupsAndClampsShortDuration() {
+        val session = WorkoutSessionEntity(
+            id = 42L,
+            title = "Тест",
+            startedAt = 1_700_000_000_000L,
+            durationSeconds = 6L,
+            totalVolumeKg = 1800.0,
+            isActive = false
+        )
+        val ex = ExerciseEntity(id = 7L, name = "Жим штанги лёжа", equipment = "Штанга", instructions = "")
+        val sets = listOf(
+            WorkoutSetEntity(id = 1, sessionId = 42L, exerciseId = 7L, setNumber = 1, weightKg = 40.0, reps = 10, setType = "W", isCompleted = true),
+            WorkoutSetEntity(id = 2, sessionId = 42L, exerciseId = 7L, setNumber = 2, weightKg = 80.0, reps = 10, setType = "N", rir = 2, isCompleted = true),
+            WorkoutSetEntity(id = 3, sessionId = 42L, exerciseId = 7L, setNumber = 3, weightKg = 100.0, reps = 10, setType = "N", rir = 1, isCompleted = true, isPR = true)
+        )
+        val links = listOf(ExerciseMuscleCrossRef(exerciseId = 7L, muscleId = "chest", role = "PRIMARY", weight = 1.0f))
+
+        val data = WorkoutResultsData.fromSession(session, sets, mapOf(7L to ex), links)
+        assertEquals(42L, data.sessionId)
+        assertEquals(1, data.exerciseSummaries.size)
+        // Warm-up set MUST be included in per-exercise set history
+        assertEquals(3, data.exerciseSummaries[0].sets.size)
+        assertEquals("W", data.exerciseSummaries[0].sets[0].setType)
+        assertTrue(data.exerciseSummaries[0].sets[2].isPR)
+        assertEquals(1800.0, data.totalVolumeKg, 0.01)
+        // 6-second workout clamped to >= 60s => 1.8 t / (60/3600)h = 108.0 t/h (NOT 1080 t/h)
+        assertEquals(108.0, data.intensityTonsPerHour, 0.1)
     }
 }

@@ -78,6 +78,7 @@ import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.ExerciseMatcher
+import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -346,7 +347,7 @@ fun CoachScreen(
                                 val exId = if (match != null) match.id else {
                                     val created = ExerciseEntity(
                                         name = ep.name,
-                                        equipment = "Гантели",
+                                        equipment = inferEquipment(ep.name),
                                         instructions = "Добавлено ИИ-тренером KiloVex",
                                         isCustom = true
                                     )
@@ -362,7 +363,8 @@ fun CoachScreen(
                                     targetSets = ep.sets,
                                     targetRepsMin = ep.repsMin,
                                     targetRepsMax = ep.repsMax,
-                                    restSeconds = ep.restSeconds
+                                    restSeconds = ep.restSeconds,
+                                    targetWeightKg = ep.weightKg
                                 )
                             }
                             graph.db.templateDao().saveTemplateWithExercises(
@@ -387,7 +389,7 @@ fun CoachScreen(
                                     val exId = if (match != null) match.id else {
                                         val created = ExerciseEntity(
                                             name = ep.name,
-                                            equipment = "Свой вес",
+                                            equipment = inferEquipment(ep.name),
                                             instructions = "Добавлено ИИ-тренером KiloVex",
                                             isCustom = true
                                         )
@@ -403,7 +405,8 @@ fun CoachScreen(
                                         targetSets = ep.sets,
                                         targetRepsMin = ep.repsMin,
                                         targetRepsMax = ep.repsMax,
-                                        restSeconds = ep.restSeconds
+                                        restSeconds = ep.restSeconds,
+                                        targetWeightKg = ep.weightKg
                                     )
                                 }
                                 tpl to items
@@ -676,7 +679,8 @@ private fun ChatBubble(
                             }
                             Text(dayTitle, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White)
                             day.exercises.forEach { e ->
-                                Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax}", fontSize = 11.sp, color = KiloColors.TextSecondary)
+                                val wTxt = if (e.weightKg > 0.0) " · ${TrainingMath.formatWeight(e.weightKg)} кг" else ""
+                                Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax}$wTxt", fontSize = 11.sp, color = KiloColors.TextSecondary)
                             }
                         }
                     }
@@ -703,7 +707,8 @@ private fun ChatBubble(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("📋 ${p.name}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = KiloColors.Mint)
                     p.exercises.forEach { e ->
-                        Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax} (${e.restSeconds}с)", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                        val wTxt = if (e.weightKg > 0.0) " · ${TrainingMath.formatWeight(e.weightKg)} кг" else ""
+                        Text("• ${e.name}: ${e.sets}×${e.repsMin}-${e.repsMax}$wTxt (${e.restSeconds}с)", fontSize = 12.sp, color = KiloColors.TextSecondary)
                     }
                     Button(
                         onClick = { onApplyProposal(p) },
@@ -715,6 +720,19 @@ private fun ChatBubble(
                 }
             }
         }
+    }
+}
+
+private fun inferEquipment(name: String): String {
+    val low = name.lowercase()
+    return when {
+        low.contains("штанг") -> "Штанга"
+        low.contains("гантел") -> "Гантели"
+        low.contains("гир") -> "Гиря"
+        low.contains("блок") || low.contains("кроссовер") || low.contains("канат") -> "Блок"
+        low.contains("тренаж") || low.contains("смит") || low.contains("хаммер") -> "Тренажёр"
+        low.contains("резин") || low.contains("эспандер") -> "Резинки"
+        else -> "Свой вес"
     }
 }
 

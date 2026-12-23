@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.data.BodyMetricEntity
+import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.SeedData
 import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
 import dev.oleghikaro.kilovex.domain.TrainingMath
@@ -102,7 +103,23 @@ fun StatsScreen(
     var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedSession by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
 
-    var selectedExerciseId by remember(exercises) { mutableStateOf(exercises.firstOrNull()?.id) }
+    val sortedChartExercises = remember(exercises, allSets) {
+        val freq = mutableMapOf<Long, Pair<Int, Long>>()
+        for (ws in allSets) {
+            if (!ws.isCompleted) continue
+            val cur = freq[ws.exerciseId]
+            freq[ws.exerciseId] = ((cur?.first ?: 0) + 1) to maxOf(cur?.second ?: 0L, ws.id)
+        }
+        exercises.sortedWith(
+            compareByDescending<ExerciseEntity> { (freq[it.id]?.first ?: 0) > 0 }
+                .thenByDescending { freq[it.id]?.second ?: 0L }
+                .thenByDescending { freq[it.id]?.first ?: 0 }
+                .thenBy { it.name }
+        )
+    }
+    var selectedExerciseId by remember { mutableStateOf<Long?>(null) }
+    val activeChartExerciseId = selectedExerciseId?.takeIf { id -> exercises.any { it.id == id } }
+        ?: sortedChartExercises.firstOrNull()?.id
     var metricMode by remember { mutableStateOf("1RM") } // 1RM | WEIGHT | VOLUME
     var periodDays by remember { mutableStateOf(90) } // 30 | 90 | 365 | 0(all)
     var showAddMetric by remember { mutableStateOf(false) }
@@ -126,8 +143,8 @@ fun StatsScreen(
         TrainingMath.computeMuscleLoad(sets, muscleLinks)
     }
 
-    val chartPoints = remember(selectedExerciseId, metricMode, periodDays, sessions, allSets) {
-        val exId = selectedExerciseId ?: return@remember emptyList()
+    val chartPoints = remember(activeChartExerciseId, metricMode, periodDays, sessions, allSets) {
+        val exId = activeChartExerciseId ?: return@remember emptyList()
         val cutoff = if (periodDays == 0) 0L else System.currentTimeMillis() - periodDays.toLong() * 24 * 60 * 60 * 1000
         val sessionMap = sessions.filter { it.startedAt >= cutoff }.associateBy { it.id }
         val fmt = DateTimeFormatter.ofPattern("dd.MM").withZone(zone)
@@ -259,9 +276,9 @@ fun StatsScreen(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    exercises.take(15).forEach { ex ->
+                    sortedChartExercises.take(25).forEach { ex ->
                         FilterChip(
-                            selected = selectedExerciseId == ex.id,
+                            selected = activeChartExerciseId == ex.id,
                             onClick = { selectedExerciseId = ex.id },
                             label = { Text(ex.name.split(" ").take(2).joinToString(" "), fontSize = 11.sp) }
                         )
@@ -393,6 +410,13 @@ fun StatsScreen(
                 onAskAi = { prompt ->
                     selectedSession = null
                     onAskAi(prompt)
+                },
+                onDeleteSession = {
+                    val sId = s.id
+                    selectedSession = null
+                    scope.launch {
+                        graph.db.workoutDao().deleteSessionById(sId)
+                    }
                 }
             )
         }

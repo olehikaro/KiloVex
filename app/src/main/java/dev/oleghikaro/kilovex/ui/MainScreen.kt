@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -90,6 +94,7 @@ fun MainScreen(graph: AppGraph) {
     var snackbarJob by remember { mutableStateOf<Job?>(null) }
     var snackbarDismissJob by remember { mutableStateOf<Job?>(null) }
     val bodyGender by graph.prefs.bodyGender.collectAsState()
+    val activeSession by graph.db.workoutDao().observeActiveSession().collectAsState(initial = null)
     var pendingAtlasMuscle by remember { mutableStateOf<String?>(null) }
     var pendingCoachPrompt by remember { mutableStateOf<String?>(null) }
     var pendingOpenProgramWizard by remember { mutableStateOf(false) }
@@ -149,7 +154,21 @@ fun MainScreen(graph: AppGraph) {
                                         }
                                     }
                                 },
-                                icon = { Icon(dest.icon, dest.label) },
+                                icon = {
+                                    Box {
+                                        Icon(dest.icon, dest.label)
+                                        if (dest == Dest.WORKOUT && activeSession != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 3.dp, y = (-2).dp)
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(KiloColors.Crimson)
+                                            )
+                                        }
+                                    }
+                                },
                                 label = { Text(dest.label, fontSize = 10.sp, maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = Color.White,

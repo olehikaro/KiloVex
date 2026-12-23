@@ -26,10 +26,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -81,13 +83,44 @@ fun WorkoutCalendarHome(
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onDeleteTemplate: (WorkoutTemplateEntity) -> Unit,
     onNewTemplate: () -> Unit,
-    onOpenSessionResults: (WorkoutSessionEntity) -> Unit
+    onOpenSessionResults: (WorkoutSessionEntity) -> Unit,
+    onDeleteSession: (WorkoutSessionEntity) -> Unit = {}
 ) {
     val zone = ZoneId.systemDefault()
     val ruLocale = remember { Locale.forLanguageTag("ru") }
     val today = remember { LocalDate.now(zone) }
     var displayedMonth by remember { mutableStateOf(YearMonth.from(today)) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(today) }
+    var sessionToDelete by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
+
+    sessionToDelete?.let { pending ->
+        val delFmt = remember { DateTimeFormatter.ofPattern("d MMM", ruLocale).withZone(zone) }
+        AlertDialog(
+            onDismissRequest = { sessionToDelete = null },
+            containerColor = KiloColors.Surface,
+            title = { Text("Удалить тренировку?", color = Color.White) },
+            text = {
+                Text(
+                    "«${pending.title}» (${delFmt.format(Instant.ofEpochMilli(pending.startedAt))}) и все её подходы будут удалены навсегда.",
+                    color = KiloColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sessionToDelete = null
+                    onDeleteSession(pending)
+                }) {
+                    Text("Удалить", color = KiloColors.Crimson, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sessionToDelete = null }) {
+                    Text("Отмена", color = KiloColors.TextSecondary)
+                }
+            }
+        )
+    }
 
     val sessionsByDate = remember(completedSessions) {
         completedSessions.groupBy { Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalDate() }
@@ -274,7 +307,20 @@ fun WorkoutCalendarHome(
                                         color = KiloColors.TextMuted
                                     )
                                 }
-                                Text("Отчёт", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CYAN_HINT)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Отчёт", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CYAN_HINT)
+                                    IconButton(
+                                        onClick = { sessionToDelete = s },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            "Удалить тренировку",
+                                            tint = KiloColors.Crimson.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
