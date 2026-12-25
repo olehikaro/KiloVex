@@ -1,6 +1,11 @@
 package dev.oleghikaro.kilovex.ui.workout
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -89,6 +94,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.data.ExerciseEntity
 import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
@@ -348,7 +354,23 @@ fun WorkoutScreen(
             }
         )
     } else {
-        val sets by graph.db.workoutDao().observeSetsForSession(session.id).collectAsState(initial = emptyList())
+        // null = not loaded yet; must not be confused with "no sets", or the saved order would be wiped
+        val loadedSets by remember(session.id) { graph.db.workoutDao().observeSetsForSession(session.id) }
+            .collectAsState(initial = null)
+        val sets = loadedSets.orEmpty()
+
+        // The rest timer is only visible in the shade / on the lock screen with this permission (Android 13+)
+        val timerNotifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        LaunchedEffect(session.id) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !graph.prefs.didAskTimerNotifications() &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                graph.prefs.markAskedTimerNotifications()
+                timerNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
         val prevSetsCache = remember(session.id) { mutableStateMapOf<Long, List<WorkoutSetEntity>>() }
         var focusedExerciseId by remember(session.id) { mutableStateOf<Long?>(null) }
 
@@ -356,9 +378,14 @@ fun WorkoutScreen(
             sets.map { it.exerciseId }.distinct()
         }
         val exerciseOrder = remember(session.id) { mutableStateListOf<Long>() }
-        LaunchedEffect(rawExerciseIds) {
-            exerciseOrder.removeAll { it !in rawExerciseIds }
-            rawExerciseIds.forEach { if (it !in exerciseOrder) exerciseOrder.add(it) }
+        LaunchedEffect(session.id, loadedSets == null, rawExerciseIds) {
+            if (loadedSets == null) return@LaunchedEffect
+            val current = exerciseOrder.toList().ifEmpty { graph.prefs.getActiveExerciseOrder(session.id) }
+            val merged = TrainingMath.mergeExerciseOrder(current, rawExerciseIds)
+            if (merged != exerciseOrder.toList()) {
+                exerciseOrder.clear()
+                exerciseOrder.addAll(merged)
+            }
             if (focusedExerciseId != null && focusedExerciseId !in exerciseOrder) {
                 focusedExerciseId = null
             }
@@ -510,6 +537,7 @@ fun WorkoutScreen(
                                 val tmp = exerciseOrder[from]
                                 exerciseOrder[from] = exerciseOrder[to]
                                 exerciseOrder[to] = tmp
+                                graph.prefs.saveActiveExerciseOrder(session.id, exerciseOrder.toList())
                             }
                         },
                         onOpenExercise = { exId -> focusedExerciseId = exId },

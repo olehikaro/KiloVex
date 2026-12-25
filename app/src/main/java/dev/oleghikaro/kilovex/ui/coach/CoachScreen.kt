@@ -66,6 +66,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.ui.platform.LocalContext
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.ai.AiProgramProposal
 import dev.oleghikaro.kilovex.ai.AiTemplateProposal
@@ -75,6 +76,7 @@ import dev.oleghikaro.kilovex.ai.GeminiStreamEvent
 import dev.oleghikaro.kilovex.ai.TrainingContextSummary
 import dev.oleghikaro.kilovex.data.ChatMessageEntity
 import dev.oleghikaro.kilovex.data.ExerciseEntity
+import dev.oleghikaro.kilovex.data.PhotoStore
 import dev.oleghikaro.kilovex.data.TemplateExerciseEntity
 import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.ExerciseMatcher
@@ -94,6 +96,7 @@ fun CoachScreen(
     openProgramWizardInitially: Boolean = false,
     onConsumeOpenWizard: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messages by graph.db.chatDao().observeMessages().collectAsState(initial = emptyList())
     val hasApiKey by graph.prefs.hasApiKey.collectAsState()
@@ -110,7 +113,15 @@ fun CoachScreen(
 
     val listState = rememberLazyListState()
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) attachedImageUri = uri.toString()
+        if (uri != null) scope.launch {
+            val copy = PhotoStore.import(context, uri)
+            if (copy != null) {
+                PhotoStore.delete(context, attachedImageUri)
+                attachedImageUri = copy
+            } else {
+                onMessageToast("Не удалось прочитать фото")
+            }
+        }
     }
 
     LaunchedEffect(profile, messages.size) {
@@ -259,7 +270,11 @@ fun CoachScreen(
                         activeJob = null
                         isStreaming = false
                         streamingText = ""
-                        scope.launch { graph.db.chatDao().clear() }
+                        scope.launch {
+                            val photos = graph.db.chatDao().getAll().mapNotNull { it.imageUri }
+                            graph.db.chatDao().clear()
+                            photos.forEach { PhotoStore.delete(context, it) }
+                        }
                     }) {
                         Icon(Icons.Default.DeleteSweep, "Очистить чат", tint = KiloColors.TextMuted)
                     }
@@ -450,7 +465,11 @@ fun CoachScreen(
                     modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
                 )
                 IconButton(
-                    onClick = { attachedImageUri = null },
+                    onClick = {
+                        val removed = attachedImageUri
+                        attachedImageUri = null
+                        scope.launch { PhotoStore.delete(context, removed) }
+                    },
                     modifier = Modifier.align(Alignment.TopEnd).size(22.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
                 ) {
                     Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(14.dp))
