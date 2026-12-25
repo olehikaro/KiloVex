@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -66,6 +67,7 @@ import coil.compose.AsyncImage
 import dev.oleghikaro.kilovex.AppGraph
 import dev.oleghikaro.kilovex.data.BodyMetricEntity
 import dev.oleghikaro.kilovex.data.ExerciseEntity
+import dev.oleghikaro.kilovex.data.PhotoStore
 import dev.oleghikaro.kilovex.data.SeedData
 import dev.oleghikaro.kilovex.data.WorkoutSessionEntity
 import dev.oleghikaro.kilovex.domain.TrainingMath
@@ -74,6 +76,7 @@ import dev.oleghikaro.kilovex.ui.components.ProgressChart
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
 import dev.oleghikaro.kilovex.ui.workout.WorkoutResultsData
 import dev.oleghikaro.kilovex.ui.workout.WorkoutResultsScreen
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -424,6 +427,7 @@ fun StatsScreen(
 
     if (showAddMetric) {
         AddBodyMetricDialog(
+            parentScope = scope,
             onDismiss = { showAddMetric = false },
             onSave = { metric ->
                 showAddMetric = false
@@ -449,6 +453,7 @@ private fun KpiCard(label: String, value: String, color: Color, modifier: Modifi
 
 @Composable
 private fun AddBodyMetricDialog(
+    parentScope: CoroutineScope,
     onDismiss: () -> Unit,
     onSave: (BodyMetricEntity) -> Unit
 ) {
@@ -459,14 +464,33 @@ private fun AddBodyMetricDialog(
     var biceps by remember { mutableStateOf("") }
     var thigh by remember { mutableStateOf("") }
     var photoUri by remember { mutableStateOf<String?>(null) }
+    var copyingPhoto by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) photoUri = uri.toString()
+        if (uri != null) scope.launch {
+            copyingPhoto = true
+            val copy = PhotoStore.import(context, uri)
+            if (copy != null) {
+                PhotoStore.delete(context, photoUri)
+                photoUri = copy
+                validationError = null
+            } else {
+                validationError = "Не удалось прочитать фото"
+            }
+            copyingPhoto = false
+        }
+    }
+
+    fun dismiss() {
+        parentScope.launch { PhotoStore.delete(context, photoUri) }
+        onDismiss()
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismiss,
         containerColor = KiloColors.Card,
         title = { Text("Новый замер") },
         text = {
@@ -504,7 +528,7 @@ private fun AddBodyMetricDialog(
         },
         confirmButton = {
             Button(
-                enabled = weight.replace(',', '.').toDoubleOrNull() != null,
+                enabled = !copyingPhoto && weight.replace(',', '.').toDoubleOrNull() != null,
                 onClick = {
                     val w = weight.replace(',', '.').toDouble()
                     val f = fat.replace(',', '.').toDoubleOrNull()
@@ -537,7 +561,7 @@ private fun AddBodyMetricDialog(
             ) { Text("Сохранить") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = ::dismiss) { Text("Отмена") }
         }
     )
 }

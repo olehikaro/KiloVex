@@ -111,6 +111,22 @@ class SecurePrefs(context: Context) {
     fun didSanitizeCheatData(): Boolean = prefs.getBoolean(KEY_SANITIZED_CHEAT, false)
     fun markSanitizedCheatData() = prefs.edit().putBoolean(KEY_SANITIZED_CHEAT, true).apply()
 
+    fun didAskTimerNotifications(): Boolean = prefs.getBoolean(KEY_ASKED_TIMER_NOTIF, false)
+    fun markAskedTimerNotifications() = prefs.edit().putBoolean(KEY_ASKED_TIMER_NOTIF, true).apply()
+
+    /** Exercise order chosen by drag-and-drop in the active workout; survives tab switches and restarts. */
+    fun getActiveExerciseOrder(sessionId: Long): List<Long> {
+        if (prefs.getLong(KEY_ORDER_SESSION, -1L) != sessionId) return emptyList()
+        return prefs.getString(KEY_ORDER_IDS, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+    }
+
+    fun saveActiveExerciseOrder(sessionId: Long, exerciseIds: List<Long>) {
+        prefs.edit()
+            .putLong(KEY_ORDER_SESSION, sessionId)
+            .putString(KEY_ORDER_IDS, exerciseIds.joinToString(","))
+            .apply()
+    }
+
     fun setUseLbs(useLbs: Boolean) {
         prefs.edit().putBoolean(KEY_USE_LBS, useLbs).apply()
         _useLbs.value = useLbs
@@ -198,6 +214,9 @@ class SecurePrefs(context: Context) {
         private const val KEY_LAST_REM_DAY = "last_rem_day"
         private const val KEY_CLEANED_STARTERS = "cleaned_starters_v1"
         private const val KEY_SANITIZED_CHEAT = "sanitized_cheat_v1"
+        private const val KEY_ASKED_TIMER_NOTIF = "asked_timer_notif_v1"
+        private const val KEY_ORDER_SESSION = "active_order_session"
+        private const val KEY_ORDER_IDS = "active_order_ids"
         private const val KEY_USE_LBS = "use_lbs"
         private const val KEY_BODY_GENDER = "body_gender"
     }

@@ -11,6 +11,8 @@ import android.content.Intent
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -73,6 +75,8 @@ class RestTimerService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickJob: Job? = null
     private var remaining = 0
+    private var endAtElapsedMs = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
     private var total = 0
     private var exerciseName = ""
 
@@ -86,13 +90,20 @@ class RestTimerService : Service() {
             ACTION_START -> {
                 total = intent.getIntExtra(EXTRA_SECONDS, 90).coerceAtLeast(5)
                 remaining = total
+                setDeadline(remaining)
                 exerciseName = intent.getStringExtra(EXTRA_NAME).orEmpty()
                 startForeground(NOTIF_ID, buildOngoingNotification())
                 startCountdown()
             }
             ACTION_ADJUST -> {
+                if (tickJob?.isActive != true) {
+                    // Late tap on a stale button: there is no running countdown to adjust
+                    stopTimer()
+                    return START_NOT_STICKY
+                }
                 val delta = intent.getIntExtra(EXTRA_DELTA, 15)
-                remaining = (remaining + delta).coerceAtLeast(0)
+                remaining = (secondsLeft() + delta).coerceAtLeast(0)
+                setDeadline(remaining)
                 if (remaining > total) total = remaining
                 if (remaining == 0) {
                     finishTimer()
@@ -113,8 +124,10 @@ class RestTimerService : Service() {
         pushState()
         tickJob = scope.launch {
             while (remaining > 0) {
-                delay(1000L)
-                remaining--
+                // Wake on the next whole-second boundary of the deadline, so delays never accumulate
+                val leftMs = (endAtElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                delay(((leftMs - 1L).coerceAtLeast(0L) % 1000L) + 1L)
+                remaining = secondsLeft()
                 pushState()
                 if (remaining > 0) {
                     notifyOngoing()
@@ -122,6 +135,28 @@ class RestTimerService : Service() {
             }
             finishTimer()
         }
+    }
+
+    private fun secondsLeft(): Int =
+        ((endAtElapsedMs - SystemClock.elapsedRealtime() + 999L) / 1000L).toInt().coerceAtLeast(0)
+
+    /** Fixes the finish moment on the monotonic clock and keeps the CPU awake until then. */
+    private fun setDeadline(seconds: Int) {
+        endAtElapsedMs = SystemClock.elapsedRealtime() + seconds * 1000L
+        releaseWakeLock()
+        if (seconds > 0) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KiloVex:RestTimer")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire(seconds * 1000L + 5_000L)
+                }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun finishTimer() {
@@ -226,6 +261,7 @@ class RestTimerService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         scope.cancel()
         super.onDestroy()
     }

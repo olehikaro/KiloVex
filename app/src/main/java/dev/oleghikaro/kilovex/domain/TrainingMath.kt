@@ -239,6 +239,10 @@ object TrainingMath {
         return "https://www.youtube-nocookie.com/embed/$id?playsinline=1&rel=0&modestbranding=1"
     }
 
+    /** Keeps the user's saved order, drops removed exercises and appends newly added ones at the end. */
+    fun mergeExerciseOrder(saved: List<Long>, present: List<Long>): List<Long> =
+        (saved.filter { it in present } + present).distinct()
+
     fun pickNextTemplateId(
         templates: List<WorkoutTemplateEntity>,
         lastCompletedTemplateId: Long?

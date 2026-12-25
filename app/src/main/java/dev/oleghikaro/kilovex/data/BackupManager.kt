@@ -33,6 +33,9 @@ class BackupManager(
                             put("videoUrl", e.videoUrl)
                             put("personalNote", e.personalNote)
                             put("isCustom", e.isCustom)
+                            put("resistanceProfile", e.resistanceProfile)
+                            put("biomechanicsJoint", e.biomechanicsJoint)
+                            put("biomechanicsAngles", e.biomechanicsAngles)
                         })
                     }
                 })
@@ -68,6 +71,7 @@ class BackupManager(
                             put("targetRepsMin", te.targetRepsMin)
                             put("targetRepsMax", te.targetRepsMax)
                             put("restSeconds", te.restSeconds)
+                            put("targetWeightKg", te.targetWeightKg)
                             if (te.supersetGroup != null) put("supersetGroup", te.supersetGroup)
                         })
                     }
@@ -171,7 +175,10 @@ class BackupManager(
                                 imageUrlsCsv = o.optString("imageUrlsCsv", ""),
                                 videoUrl = o.optString("videoUrl", ""),
                                 personalNote = o.optString("personalNote", ""),
-                                isCustom = o.optBoolean("isCustom", false)
+                                isCustom = o.optBoolean("isCustom", false),
+                                resistanceProfile = o.optString("resistanceProfile", ""),
+                                biomechanicsJoint = o.optString("biomechanicsJoint", ""),
+                                biomechanicsAngles = o.optString("biomechanicsAngles", "")
                             )
                         )
                     }
@@ -220,7 +227,8 @@ class BackupManager(
                                     targetRepsMin = o.optInt("targetRepsMin", 8),
                                     targetRepsMax = o.optInt("targetRepsMax", 12),
                                     restSeconds = o.optInt("restSeconds", 90),
-                                    supersetGroup = if (o.has("supersetGroup")) o.getInt("supersetGroup") else null
+                                    supersetGroup = if (o.has("supersetGroup")) o.getInt("supersetGroup") else null,
+                                    targetWeightKg = o.optDouble("targetWeightKg", 0.0)
                                 )
                             )
                         }
