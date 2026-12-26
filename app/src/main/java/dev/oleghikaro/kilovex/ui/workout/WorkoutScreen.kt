@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -533,7 +534,7 @@ fun WorkoutScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Завершить", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Завершить", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = LocalContentColor.current)
                             }
                         }
                     }
@@ -611,7 +612,10 @@ fun WorkoutScreen(
                                         focusedExerciseId = partner
                                     } else {
                                         // Start rest timer for ALL completed working sets (including bodyweight!)
-                                        RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex?.name.orEmpty())
+                                        val roundStart = TrainingMath.supersetRoundStart(ws.exerciseId, exerciseOrder.toList(), fresh)
+                                        if (roundStart != null) focusedExerciseId = roundStart
+                                        val nextName = exById[roundStart ?: ws.exerciseId]?.name.orEmpty()
+                                        RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, nextName)
                                     }
                                 }
                             }
@@ -768,7 +772,10 @@ fun WorkoutScreen(
                             if (partner != null) {
                                 focusRequest = partner
                             } else {
-                                RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex.name)
+                                val roundStart = TrainingMath.supersetRoundStart(ws.exerciseId, order, fresh)
+                                if (roundStart != null) focusRequest = roundStart
+                                val nextName = exById[roundStart ?: ws.exerciseId]?.name ?: ex.name
+                                RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, nextName)
                             }
                         }
                     }
@@ -1254,7 +1261,8 @@ private fun IdleWorkoutView(
                                 label,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                color = LocalContentColor.current
                             )
                             if (hero != null) {
                                 val items = allTemplateItems.filter { it.templateId == hero.id }
@@ -1630,7 +1638,7 @@ internal fun ActiveExerciseCard(
 
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("СЕТ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
-                Text("ПРОШЛЫЙ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(66.dp), textAlign = TextAlign.Center)
+                Text("БЫЛО", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(66.dp), textAlign = TextAlign.Center)
                 Text(unitHeader, fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 Text("ПОВТ", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 Text("RIR", fontSize = 10.sp, color = KiloColors.TextMuted, modifier = Modifier.width(38.dp), textAlign = TextAlign.Center)

@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -257,7 +258,7 @@ fun CoachScreen(
                         ) {
                             Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Подобрать программу", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Подобрать программу", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LocalContentColor.current)
                         }
                         OutlinedButton(
                             onClick = { sendPrompt("Проанализируй мою последнюю тренировку") },
@@ -629,7 +630,7 @@ private fun ChatBubble(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF56D8F8), contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Сохранить программу (${prog.days.size} дн.)", fontWeight = FontWeight.Bold)
+                        Text("Сохранить программу (${prog.days.size} дн.)", fontWeight = FontWeight.Bold, color = LocalContentColor.current)
                     }
                 }
             }
@@ -655,7 +656,7 @@ private fun ChatBubble(
                         colors = ButtonDefaults.buttonColors(containerColor = KiloColors.Mint, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Применить план", fontWeight = FontWeight.Bold)
+                        Text("Применить план", fontWeight = FontWeight.Bold, color = LocalContentColor.current)
                     }
                 }
             }

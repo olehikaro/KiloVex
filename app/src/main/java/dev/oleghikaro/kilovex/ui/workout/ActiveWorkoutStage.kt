@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -148,6 +149,9 @@ fun ActiveQueueStage(
                         val ex = exById[exId]
                         val exSets = allSets.filter { it.exerciseId == exId }
                         val doneCount = exSets.count { it.isCompleted }
+                        val supersetLabel = exSets.firstOrNull()?.supersetGroup
+                            ?.takeIf { g -> allSets.any { it.supersetGroup == g && it.exerciseId != exId } }
+                            ?.let { "Суперсет $it" }
                         val totalCount = exSets.size
                         val allDone = totalCount > 0 && doneCount == totalCount
                         val isDragging = draggingExId == exId
@@ -244,8 +248,7 @@ fun ActiveQueueStage(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        (exSets.firstOrNull()?.supersetGroup?.let { "Суперсет $it · " } ?: "") +
-                                            "${ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
+                                        "${supersetLabel ?: ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
                                         fontSize = 11.sp,
                                         color = if (allDone) KiloColors.Mint else KiloColors.TextMuted,
                                         maxLines = 1
@@ -305,7 +308,7 @@ fun ActiveQueueStage(
                         ) {
                             Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Выбрать упражнения", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Выбрать упражнения", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalContentColor.current)
                         }
                     }
                     nextUnfinishedId != null -> {
@@ -318,7 +321,7 @@ fun ActiveQueueStage(
                         ) {
                             Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Продолжить · $nextName", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Продолжить · $nextName", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalContentColor.current)
                         }
                     }
                     else -> {
@@ -330,7 +333,7 @@ fun ActiveQueueStage(
                         ) {
                             Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Все готово · Завершить", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Все готово · Завершить", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalContentColor.current)
                         }
                     }
                 }
@@ -562,7 +565,7 @@ fun FocusedExerciseStage(
                 exercise = exercise,
                 sets = sets,
                 prevSets = prevSets,
-                supersetGroup = sets.firstOrNull()?.supersetGroup,
+                supersetGroup = sets.firstOrNull()?.supersetGroup?.takeIf { supersetPartners.isNotEmpty() },
                 useLbs = useLbs,
                 canMoveUp = false,
                 canMoveDown = false,
@@ -622,7 +625,7 @@ fun FocusedExerciseStage(
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text("Далее", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Далее", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LocalContentColor.current)
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(16.dp))
                     }
@@ -635,7 +638,7 @@ fun FocusedExerciseStage(
                     ) {
                         Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Финиш", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Финиш", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LocalContentColor.current)
                     }
                 }
             }

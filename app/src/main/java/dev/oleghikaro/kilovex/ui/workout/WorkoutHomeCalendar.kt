@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -342,7 +343,7 @@ fun WorkoutCalendarHome(
                 Spacer(Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.Start) {
                     val label = hero?.name?.substringBefore(" — ")?.trim()?.let { "Начать $it" } ?: "Начать тренировку"
-                    Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalContentColor.current)
                     if (hero != null) {
                         val items = allTemplateItems.filter { it.templateId == hero.id }
                         val setsN = items.sumOf { it.targetSets }

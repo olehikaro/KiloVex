@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -501,7 +502,8 @@ fun ProgramBuilderScreen(
                 Text(
                     if (nonEmptyDays.size >= 2) "Сохранить программу (${nonEmptyDays.size} дн.)" else "Сохранить план",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
+                    fontSize = 15.sp,
+                    color = LocalContentColor.current
                 )
             }
         }

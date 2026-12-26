@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -720,7 +721,7 @@ fun WorkoutResultsScreen(
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF07090D))
                     ) {
-                        Text("Готово", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Готово", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = LocalContentColor.current)
                     }
                 }
             }

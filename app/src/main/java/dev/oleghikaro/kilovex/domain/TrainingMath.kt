@@ -160,7 +160,8 @@ object TrainingMath {
     fun toggleSuperset(exerciseId: Long, nextId: Long?, sets: List<WorkoutSetEntity>): List<WorkoutSetEntity> {
         fun groupOf(id: Long) = sets.firstOrNull { it.exerciseId == id }?.supersetGroup
         val group = groupOf(exerciseId)
-        if (group != null) {
+        // A group left with a single exercise (its partner was deleted) is not a superset any more
+        if (group != null && sets.any { it.supersetGroup == group && it.exerciseId != exerciseId }) {
             val rest = sets.filter { it.supersetGroup == group && it.exerciseId != exerciseId }.map { it.exerciseId }.distinct()
             // A superset of one exercise makes no sense: release the last partner too
             val released = if (rest.size < 2) rest + exerciseId else listOf(exerciseId)
@@ -169,6 +170,14 @@ object TrainingMath {
         if (nextId == null) return emptyList()
         val target = groupOf(nextId) ?: ((sets.mapNotNull { it.supersetGroup }.maxOrNull() ?: 0) + 1)
         return sets.filter { it.exerciseId == exerciseId || it.exerciseId == nextId }.map { it.copy(supersetGroup = target) }
+    }
+
+    /** Where the next superset round begins: the first member with sets left, or null outside a superset. */
+    fun supersetRoundStart(exerciseId: Long, order: List<Long>, sets: List<WorkoutSetEntity>): Long? {
+        val group = sets.firstOrNull { it.exerciseId == exerciseId }?.supersetGroup ?: return null
+        val members = order.filter { id -> sets.any { it.exerciseId == id && it.supersetGroup == group } }
+        if (members.size < 2) return null
+        return members.firstOrNull { id -> sets.any { it.exerciseId == id && !it.isCompleted } }
     }
 
     /**

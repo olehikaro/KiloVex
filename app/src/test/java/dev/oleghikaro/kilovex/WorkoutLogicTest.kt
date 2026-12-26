@@ -53,6 +53,16 @@ class WorkoutLogicTest {
     }
 
     @Test
+    fun superset_nextRoundStartsFromFirstAndLoneGroupIsIgnored() {
+        val pair = listOf(set(1, 10, group = 1), set(2, 10, done = false, group = 1), set(3, 20, group = 1), set(4, 20, done = false, group = 1))
+        assertEquals(10L, TrainingMath.supersetRoundStart(20, listOf(10, 20), pair))
+        assertNull(TrainingMath.supersetRoundStart(20, listOf(10, 20), pair.map { it.copy(isCompleted = true) }))
+        val lone = listOf(set(1, 10, group = 1), set(5, 30))
+        assertNull(TrainingMath.supersetRoundStart(10, listOf(10, 30), lone))
+        assertEquals(listOf(2, 2), TrainingMath.toggleSuperset(10, 30, lone).map { it.supersetGroup })
+    }
+
+    @Test
     fun weightsKeepQuarters() {
         assertEquals("61.25", TrainingMath.formatWeight(61.25))
         assertEquals("62.5", TrainingMath.formatWeight(62.5))

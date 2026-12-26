@@ -28,6 +28,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -151,7 +152,12 @@ fun MainScreen(graph: AppGraph) {
     CompositionLocalProvider(LocalBodyGender provides bodyGender) {
     Scaffold(
         containerColor = KiloColors.AmoledBlack,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        // The default light snackbar is unreadable with this theme's light text
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) {
+                Snackbar(it, containerColor = KiloColors.CardElevated, contentColor = Color.White, actionColor = Color.White)
+            }
+        },
         bottomBar = {
             if (!imeVisible) {
                 Column {

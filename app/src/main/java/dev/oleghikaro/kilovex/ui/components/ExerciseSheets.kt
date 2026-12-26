@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -310,7 +311,7 @@ fun ExerciseDetailSheet(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF07090D))
             ) {
-                Text(actionButtonLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(actionButtonLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalContentColor.current)
             }
         }
 

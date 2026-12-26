@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -489,7 +490,7 @@ fun PreWorkoutScreen(
                 ) {
                     Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Начать тренировку", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Начать тренировку", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = LocalContentColor.current)
                 }
             } else {
                 Button(
@@ -500,7 +501,7 @@ fun PreWorkoutScreen(
                 ) {
                     Icon(Icons.Default.Add, null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Выбрать упражнения", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Выбрать упражнения", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = LocalContentColor.current)
                 }
                 TextButton(
                     onClick = { onStartWorkout("Свободная тренировка", null, emptyList(), false) },
