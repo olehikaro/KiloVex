@@ -127,7 +127,7 @@ fun StatsScreen(
     var periodDays by remember { mutableStateOf(90) } // 30 | 90 | 365 | 0(all)
     var showAddMetric by remember { mutableStateOf(false) }
 
-    val streakDays = remember(sessions) { TrainingMath.computeStreakDays(sessions.map { it.startedAt }) }
+    val streakWeeks = remember(sessions) { TrainingMath.computeStreakWeeks(sessions.map { it.startedAt }) }
     val weekAgo = remember { System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000 }
     val weeklySessions = remember(sessions) { sessions.filter { it.startedAt >= weekAgo } }
     val weeklyVolume = remember(weeklySessions) { weeklySessions.sumOf { it.totalVolumeKg } }
@@ -186,7 +186,7 @@ fun StatsScreen(
         // KPI grid
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KpiCard("Стрик", "$streakDays дн.", KiloColors.Crimson, Modifier.weight(1f))
+                KpiCard("Стрик", "$streakWeeks нед.", KiloColors.Crimson, Modifier.weight(1f))
                 KpiCard("За месяц", "$thisMonthCount тр.", KiloColors.Ember, Modifier.weight(1f))
                 KpiCard("Тоннаж 7д", "${TrainingMath.formatWeight(weeklyVolume / 1000.0)} т", KiloColors.Sky, Modifier.weight(1f))
                 KpiCard("PR всего", "$totalPRs", KiloColors.Mint, Modifier.weight(1f))
@@ -283,7 +283,7 @@ fun StatsScreen(
                         FilterChip(
                             selected = activeChartExerciseId == ex.id,
                             onClick = { selectedExerciseId = ex.id },
-                            label = { Text(ex.name.split(" ").take(2).joinToString(" "), fontSize = 11.sp) }
+                            label = { Text(TrainingMath.shortExerciseName(ex.name), fontSize = 11.sp) }
                         )
                     }
                 }

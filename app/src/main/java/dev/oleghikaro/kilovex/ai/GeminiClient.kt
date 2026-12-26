@@ -7,7 +7,10 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import dev.oleghikaro.kilovex.data.ChatMessageEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -128,7 +131,8 @@ data class ExtractedAiReply(val cleanText: String, val proposalJson: String?)
 class GeminiClient(private val context: Context) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        // A whole program comes in one piece and may take longer than half a minute to generate
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -257,6 +261,7 @@ class GeminiClient(private val context: Context) {
         var lastError = "Не удалось получить ответ от Gemini."
 
         for (model in candidates) {
+            currentCoroutineContext().ensureActive()
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
             val req = Request.Builder()
                 .url(url)
@@ -331,6 +336,8 @@ class GeminiClient(private val context: Context) {
                     }
                     if (emittedAnything) return@flow
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "chat exc model=$model ${e.javaClass.simpleName}: ${e.message}")
                 if (emittedAnything) {

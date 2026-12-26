@@ -1,10 +1,14 @@
 package dev.oleghikaro.kilovex
 
 import android.app.Application
+import dev.oleghikaro.kilovex.ai.CoachSession
 import dev.oleghikaro.kilovex.ai.GeminiClient
 import dev.oleghikaro.kilovex.data.BackupManager
 import dev.oleghikaro.kilovex.data.KiloVexDatabase
 import dev.oleghikaro.kilovex.data.SecurePrefs
+import dev.oleghikaro.kilovex.data.WorkoutSetEntity
+import dev.oleghikaro.kilovex.domain.ExerciseMatcher
+import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.service.ReminderWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,7 @@ class AppGraph(app: Application) {
     val gemini = GeminiClient(app)
     val backup = BackupManager(app, db)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val coach = CoachSession(db, prefs, gemini, appScope)
 
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -35,8 +40,43 @@ class AppGraph(app: Application) {
                 sanitizeCheatData()
                 prefs.markSanitizedCheatData()
             }
+            if (!prefs.didFixAiEquipment()) {
+                fixAiExerciseEquipment()
+                prefs.markAiEquipmentFixed()
+            }
+            if (!prefs.didRecomputePrs()) {
+                recomputeAllPrs()
+                prefs.markPrsRecomputed()
+            }
             _ready.value = true
             ReminderWorker.schedule(app, prefs.reminders.value.enabled)
+        }
+    }
+
+    /** Exercises created by the AI before the fix were all saved as "Свой вес". */
+    private suspend fun fixAiExerciseEquipment() {
+        val dao = db.exerciseDao()
+        dao.getAllExercises()
+            .filter { it.isCustom && it.equipment == "Свой вес" && it.instructions == ExerciseMatcher.AI_EXERCISE_NOTE }
+            .forEach { ex ->
+                val equipment = ExerciseMatcher.inferEquipment(ex.name)
+                if (equipment != ex.equipment) dao.updateEquipment(ex.id, equipment)
+            }
+    }
+
+    /** Several sets of one workout used to be counted as separate records; recount the history once. */
+    private suspend fun recomputeAllPrs() {
+        val wDao = db.workoutDao()
+        val order = wDao.getAllCompletedSessions().sortedBy { it.startedAt }.map { it.id }
+        val bySession = wDao.getAllSets().groupBy { it.sessionId }
+        val history = mutableMapOf<Long, MutableList<WorkoutSetEntity>>()
+        for (sessionId in order) {
+            for ((exId, sets) in bySession[sessionId].orEmpty().groupBy { it.exerciseId }) {
+                val past = history.getOrPut(exId) { mutableListOf() }
+                val records = TrainingMath.findPersonalRecords(past, sets)
+                sets.filter { it.isPR != (it.id in records) }.forEach { wDao.updateSet(it.copy(isPR = it.id in records)) }
+                past.addAll(sets.filter { it.isCompleted && it.setType != "W" })
+            }
         }
     }
 

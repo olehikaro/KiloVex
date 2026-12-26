@@ -111,6 +111,12 @@ class SecurePrefs(context: Context) {
     fun didSanitizeCheatData(): Boolean = prefs.getBoolean(KEY_SANITIZED_CHEAT, false)
     fun markSanitizedCheatData() = prefs.edit().putBoolean(KEY_SANITIZED_CHEAT, true).apply()
 
+    fun didFixAiEquipment(): Boolean = prefs.getBoolean(KEY_FIXED_AI_EQUIPMENT, false)
+    fun markAiEquipmentFixed() = prefs.edit().putBoolean(KEY_FIXED_AI_EQUIPMENT, true).apply()
+
+    fun didRecomputePrs(): Boolean = prefs.getBoolean(KEY_RECOMPUTED_PRS, false)
+    fun markPrsRecomputed() = prefs.edit().putBoolean(KEY_RECOMPUTED_PRS, true).apply()
+
     fun didAskTimerNotifications(): Boolean = prefs.getBoolean(KEY_ASKED_TIMER_NOTIF, false)
     fun markAskedTimerNotifications() = prefs.edit().putBoolean(KEY_ASKED_TIMER_NOTIF, true).apply()
 
@@ -214,6 +220,8 @@ class SecurePrefs(context: Context) {
         private const val KEY_LAST_REM_DAY = "last_rem_day"
         private const val KEY_CLEANED_STARTERS = "cleaned_starters_v1"
         private const val KEY_SANITIZED_CHEAT = "sanitized_cheat_v1"
+        private const val KEY_FIXED_AI_EQUIPMENT = "fixed_ai_equipment_v1"
+        private const val KEY_RECOMPUTED_PRS = "recomputed_prs_v1"
         private const val KEY_ASKED_TIMER_NOTIF = "asked_timer_notif_v1"
         private const val KEY_ORDER_SESSION = "active_order_session"
         private const val KEY_ORDER_IDS = "active_order_ids"

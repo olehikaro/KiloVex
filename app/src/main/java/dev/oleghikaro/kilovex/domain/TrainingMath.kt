@@ -133,6 +133,58 @@ object TrainingMath {
         return current1RM > previousBest1RM + 0.01 || weightKg > previousMaxWeight + 0.01
     }
 
+    /**
+     * Ids of the sets that are personal records against [history] (earlier workouts).
+     * One workout gives at most two records per exercise: the best estimated 1RM and the heaviest weight.
+     */
+    fun findPersonalRecords(history: List<WorkoutSetEntity>, sessionSets: List<WorkoutSetEntity>): Set<Long> {
+        val past = history.filter { it.isCompleted && it.setType != "W" }
+        val best1RM = past.maxOfOrNull { epley1RM(it.weightKg, it.reps) } ?: 0.0
+        val maxWeight = past.maxOfOrNull { it.weightKg } ?: 0.0
+        val records = sessionSets
+            .filter { it.isCompleted && isNewPR(it.weightKg, it.reps, it.setType, best1RM, maxWeight) }
+            .sortedBy { it.id }
+        val strongest = records.maxByOrNull { epley1RM(it.weightKg, it.reps) }
+            ?.takeIf { epley1RM(it.weightKg, it.reps) > best1RM + 0.01 }
+        val top = records.maxOfOrNull { it.weightKg } ?: 0.0
+        // The 1RM record already covers the weight record when it was done with the same weight
+        val heaviest = records.firstOrNull { it.weightKg == top }
+            ?.takeIf { top > maxWeight + 0.01 && strongest?.weightKg != top }
+        return setOfNotNull(strongest?.id, heaviest?.id)
+    }
+
+    /**
+     * Links [exerciseId] with [nextId] into a superset, or takes it out of its superset.
+     * Returns only the sets that must be updated.
+     */
+    fun toggleSuperset(exerciseId: Long, nextId: Long?, sets: List<WorkoutSetEntity>): List<WorkoutSetEntity> {
+        fun groupOf(id: Long) = sets.firstOrNull { it.exerciseId == id }?.supersetGroup
+        val group = groupOf(exerciseId)
+        if (group != null) {
+            val rest = sets.filter { it.supersetGroup == group && it.exerciseId != exerciseId }.map { it.exerciseId }.distinct()
+            // A superset of one exercise makes no sense: release the last partner too
+            val released = if (rest.size < 2) rest + exerciseId else listOf(exerciseId)
+            return sets.filter { it.exerciseId in released }.map { it.copy(supersetGroup = null) }
+        }
+        if (nextId == null) return emptyList()
+        val target = groupOf(nextId) ?: ((sets.mapNotNull { it.supersetGroup }.maxOrNull() ?: 0) + 1)
+        return sets.filter { it.exerciseId == exerciseId || it.exerciseId == nextId }.map { it.copy(supersetGroup = target) }
+    }
+
+    /**
+     * After a set of [exerciseId] is done: the next exercise of its superset that is behind, or null when
+     * the round is complete and it is time to rest.
+     */
+    fun nextInSuperset(exerciseId: Long, order: List<Long>, sets: List<WorkoutSetEntity>): Long? {
+        val group = sets.firstOrNull { it.exerciseId == exerciseId }?.supersetGroup ?: return null
+        val members = order.filter { id -> sets.any { it.exerciseId == id && it.supersetGroup == group } }
+        fun done(id: Long) = sets.count { it.exerciseId == id && it.isCompleted }
+        val start = members.indexOf(exerciseId)
+        if (start < 0) return null
+        return (1 until members.size).map { members[(start + it) % members.size] }
+            .firstOrNull { id -> done(id) < done(exerciseId) && sets.any { it.exerciseId == id && !it.isCompleted } }
+    }
+
     data class PlateauInfo(
         val exerciseId: Long,
         val exerciseName: String,
@@ -211,11 +263,42 @@ object TrainingMath {
     }
 
     /**
-     * Counts consecutive training weeks ending this week or last week.
+     * Counts consecutive calendar weeks (Mon-Sun) with at least one workout, ending this week or last week.
+     * Rest days are part of strength training, so a day-based streak would almost always be 1.
      */
+    fun computeStreakWeeks(
+        sessionTimestamps: List<Long>,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        today: LocalDate = LocalDate.now(zoneId)
+    ): Int {
+        fun mondayOf(d: LocalDate) = d.minusDays((d.dayOfWeek.value - 1).toLong())
+        val weeks = sessionTimestamps.map { mondayOf(Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()) }.toSet()
+        val thisWeek = mondayOf(today)
+        var cursor = if (thisWeek in weeks) thisWeek else thisWeek.minusWeeks(1)
+        var streak = 0
+        while (cursor in weeks) {
+            streak++
+            cursor = cursor.minusWeeks(1)
+        }
+        return streak
+    }
+
+    /** One decimal, or two when the weight is an exact quarter (61.25 with 1.25 kg plates must stay 61.25). */
     fun formatWeight(kg: Double): String {
-        return if (kg % 1.0 == 0.0) kg.roundToInt().toString()
-        else String.format(java.util.Locale.US, "%.1f", kg).trimEnd('0').trimEnd('.')
+        if (kg % 1.0 == 0.0) return kg.roundToInt().toString()
+        val hundredths = Math.round(kg * 100.0)
+        val isQuarter = hundredths % 25L == 0L && kotlin.math.abs(kg * 100.0 - hundredths) < 0.01
+        return String.format(java.util.Locale.US, if (isQuarter) "%.2f" else "%.1f", kg).trimEnd('0').trimEnd('.')
+    }
+
+    private val DANGLING_WORDS = setOf("на", "в", "во", "с", "со", "из", "к", "от", "до", "для", "по", "под", "над", "за", "перед", "без", "и")
+
+    /** Two-word chip label that never ends with a preposition: "Скручивания на полу", not "Скручивания на". */
+    fun shortExerciseName(name: String): String {
+        val words = name.split(' ').filter { it.isNotBlank() }
+        var n = minOf(2, words.size)
+        while (n < words.size && words[n - 1].lowercase() in DANGLING_WORDS) n++
+        return words.take(n).joinToString(" ")
     }
 
     fun formatDuration(seconds: Long): String {

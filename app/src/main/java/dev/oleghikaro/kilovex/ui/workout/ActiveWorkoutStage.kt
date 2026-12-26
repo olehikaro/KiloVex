@@ -32,8 +32,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +44,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -240,7 +244,8 @@ fun ActiveQueueStage(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "${ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
+                                        (exSets.firstOrNull()?.supersetGroup?.let { "Суперсет $it · " } ?: "") +
+                                            "${ex?.equipment ?: "Зал"} · ${doneCount}/${totalCount} подх.",
                                         fontSize = 11.sp,
                                         color = if (allDone) KiloColors.Mint else KiloColors.TextMuted,
                                         maxLines = 1
@@ -356,6 +361,9 @@ fun FocusedExerciseStage(
     onToggleComplete: (WorkoutSetEntity) -> Unit,
     onAddSet: () -> Unit,
     onDeleteExercise: () -> Unit,
+    supersetPartners: List<String>,
+    nextExerciseName: String?,
+    onToggleSuperset: () -> Unit,
     onPrev: (() -> Unit)?,
     onNext: (() -> Unit)?,
     onFinishWorkout: () -> Unit,
@@ -371,6 +379,9 @@ fun FocusedExerciseStage(
         muscleLinks.filter { it.role == "SECONDARY" }.map { SeedData.muscleNameMap[it.muscleId] ?: it.muscleId }
     }
     val doneCount = sets.count { it.isCompleted }
+    val note = exercise?.personalNote.orEmpty()
+    var editingNote by remember(exercise?.id) { mutableStateOf(false) }
+    var noteDraft by remember(exercise?.id, note) { mutableStateOf(note) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -466,6 +477,61 @@ fun FocusedExerciseStage(
                         }
                     }
 
+                    if (editingNote) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = noteDraft,
+                                onValueChange = { noteDraft = it },
+                                placeholder = { Text("Высота сиденья 4, хват шире плеч...", fontSize = 12.sp) },
+                                maxLines = 3,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = {
+                                onSaveNote(noteDraft.trim())
+                                editingNote = false
+                            }) {
+                                Icon(Icons.Default.Check, "Сохранить заметку", tint = KiloColors.Mint)
+                            }
+                        }
+                    } else if (note.isNotBlank()) {
+                        Text(
+                            note,
+                            fontSize = 13.sp,
+                            color = KiloColors.Amber,
+                            modifier = Modifier.fillMaxWidth().clickable { editingNote = true }
+                        )
+                    }
+
+                    if (supersetPartners.isNotEmpty() || nextExerciseName != null) {
+                        val linked = supersetPartners.isNotEmpty()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (linked) KiloColors.Sky.copy(alpha = 0.14f) else KiloColors.Surface)
+                                .clickable { onToggleSuperset() }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                if (linked) Icons.Default.LinkOff else Icons.Default.Link,
+                                null,
+                                tint = if (linked) KiloColors.Sky else KiloColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                if (linked) "Суперсет: ${supersetPartners.joinToString(", ")}" else "Суперсет с «$nextExerciseName»",
+                                fontSize = 12.sp,
+                                color = if (linked) KiloColors.Sky else KiloColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (linked) Text("Убрать", fontSize = 12.sp, color = KiloColors.TextSecondary)
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -478,6 +544,14 @@ fun FocusedExerciseStage(
                             Icon(Icons.Default.Info, null, modifier = Modifier.size(16.dp), tint = Color(0xFF56D8F8))
                             Spacer(Modifier.width(5.dp))
                             Text("Подробнее · 3D и техника", fontSize = 12.sp, color = Color(0xFF56D8F8), fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(
+                            onClick = { editingNote = !editingNote },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.EditNote, null, modifier = Modifier.size(16.dp), tint = KiloColors.Amber)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Заметка", fontSize = 12.sp, color = KiloColors.Amber, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -498,7 +572,7 @@ fun FocusedExerciseStage(
                 onDeleteExercise = onDeleteExercise,
                 onOpenSetEditor = onOpenSetEditor,
                 onSaveNote = onSaveNote,
-                onToggleSuperset = {},
+                onToggleSuperset = onToggleSuperset,
                 onUpdateSet = onUpdateSet,
                 onToggleComplete = onToggleComplete,
                 onDeleteSet = {},

@@ -50,6 +50,9 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE name = :name LIMIT 1")
     suspend fun getExerciseByName(name: String): ExerciseEntity?
 
+    @Query("UPDATE exercises SET equipment = :equipment WHERE id = :exerciseId")
+    suspend fun updateEquipment(exerciseId: Long, equipment: String)
+
     @Query("UPDATE exercises SET personalNote = :note WHERE id = :exerciseId")
     suspend fun updatePersonalNote(exerciseId: Long, note: String)
 

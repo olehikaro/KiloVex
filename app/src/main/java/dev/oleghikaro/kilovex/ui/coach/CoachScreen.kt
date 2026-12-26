@@ -72,7 +72,6 @@ import dev.oleghikaro.kilovex.ai.AiProgramProposal
 import dev.oleghikaro.kilovex.ai.AiTemplateProposal
 import dev.oleghikaro.kilovex.ai.ContextBuilder
 import dev.oleghikaro.kilovex.ai.GeminiClient
-import dev.oleghikaro.kilovex.ai.GeminiStreamEvent
 import dev.oleghikaro.kilovex.ai.TrainingContextSummary
 import dev.oleghikaro.kilovex.data.ChatMessageEntity
 import dev.oleghikaro.kilovex.data.ExerciseEntity
@@ -82,8 +81,6 @@ import dev.oleghikaro.kilovex.data.WorkoutTemplateEntity
 import dev.oleghikaro.kilovex.domain.ExerciseMatcher
 import dev.oleghikaro.kilovex.domain.TrainingMath
 import dev.oleghikaro.kilovex.ui.theme.KiloColors
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -104,9 +101,9 @@ fun CoachScreen(
 
     var input by remember { mutableStateOf("") }
     var attachedImageUri by remember { mutableStateOf<String?>(null) }
-    var isStreaming by remember { mutableStateOf(false) }
-    var streamingText by remember { mutableStateOf("") }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val coachState by graph.coach.state.collectAsState()
+    val isStreaming = coachState.isStreaming
+    val streamingText = coachState.text
     var contextPreview by remember { mutableStateOf<TrainingContextSummary?>(null) }
     var showContextDialog by remember { mutableStateOf(false) }
     var showProgramWizard by remember { mutableStateOf(false) }
@@ -152,75 +149,7 @@ fun CoachScreen(
         val img = attachedImageUri
         input = ""
         attachedImageUri = null
-        isStreaming = true
-        streamingText = ""
-
-        activeJob = scope.launch {
-            try {
-                val historySnapshot = messages
-                graph.db.chatDao().insert(
-                    ChatMessageEntity(
-                        role = "user",
-                        text = text,
-                        timestamp = System.currentTimeMillis(),
-                        imageUri = img
-                    )
-                )
-                val ctx = ContextBuilder.build(graph.db, profile)
-                contextPreview = ctx
-                var fullReply = ""
-                var proposalJson: String? = null
-                var errorText: String? = null
-
-                graph.gemini.streamChat(
-                    apiKey = graph.prefs.getApiKey(),
-                    contextSummary = ctx.text,
-                    history = historySnapshot,
-                    userText = text,
-                    imageUri = img
-                ).collect { ev ->
-                    when (ev) {
-                        is GeminiStreamEvent.TextDelta -> {
-                            fullReply += ev.text
-                            streamingText = fullReply
-                        }
-                        is GeminiStreamEvent.ProposedTemplate -> {
-                            proposalJson = ev.proposal.toJson()
-                        }
-                        is GeminiStreamEvent.ProposedProgram -> {
-                            proposalJson = ev.program.toJson()
-                        }
-                        is GeminiStreamEvent.Error -> {
-                            errorText = ev.message
-                        }
-                    }
-                }
-
-                val extracted = if (errorText == null) GeminiClient.extractProposalFromText(fullReply) else null
-                val finalProposalJson = proposalJson ?: extracted?.proposalJson
-                val finalText = when {
-                    errorText != null -> "⚠️ $errorText"
-                    extracted != null && extracted.cleanText.isNotBlank() -> extracted.cleanText
-                    finalProposalJson != null -> "Собрал план — нажми кнопку ниже, чтобы сохранить его."
-                    else -> "Ответ пустой. Попробуй переформулировать запрос."
-                }
-
-                graph.db.chatDao().insert(
-                    ChatMessageEntity(
-                        role = "model",
-                        text = finalText,
-                        timestamp = System.currentTimeMillis(),
-                        proposedTemplateJson = finalProposalJson
-                    )
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } finally {
-                streamingText = ""
-                isStreaming = false
-                activeJob = null
-            }
-        }
+        graph.coach.send(text, img)
     }
 
     LaunchedEffect(initialPrompt) {
@@ -266,10 +195,7 @@ fun CoachScreen(
                         }
                     }
                     IconButton(onClick = {
-                        activeJob?.cancel()
-                        activeJob = null
-                        isStreaming = false
-                        streamingText = ""
+                        graph.coach.discard()
                         scope.launch {
                             val photos = graph.db.chatDao().getAll().mapNotNull { it.imageUri }
                             graph.db.chatDao().clear()
@@ -362,8 +288,8 @@ fun CoachScreen(
                                 val exId = if (match != null) match.id else {
                                     val created = ExerciseEntity(
                                         name = ep.name,
-                                        equipment = inferEquipment(ep.name),
-                                        instructions = "Добавлено ИИ-тренером KiloVex",
+                                        equipment = ExerciseMatcher.inferEquipment(ep.name),
+                                        instructions = ExerciseMatcher.AI_EXERCISE_NOTE,
                                         isCustom = true
                                     )
                                     val newId = graph.db.exerciseDao().insertExercise(created)
@@ -404,8 +330,8 @@ fun CoachScreen(
                                     val exId = if (match != null) match.id else {
                                         val created = ExerciseEntity(
                                             name = ep.name,
-                                            equipment = inferEquipment(ep.name),
-                                            instructions = "Добавлено ИИ-тренером KiloVex",
+                                            equipment = ExerciseMatcher.inferEquipment(ep.name),
+                                            instructions = ExerciseMatcher.AI_EXERCISE_NOTE,
                                             isCustom = true
                                         )
                                         val newId = graph.db.exerciseDao().insertExercise(created)
@@ -499,12 +425,7 @@ fun CoachScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (isStreaming) {
-                    IconButton(onClick = {
-                        activeJob?.cancel()
-                        activeJob = null
-                        isStreaming = false
-                        streamingText = ""
-                    }) {
+                    IconButton(onClick = { graph.coach.stop() }) {
                         Icon(Icons.Default.Stop, "Остановить", tint = KiloColors.Crimson)
                     }
                 } else {
@@ -739,19 +660,6 @@ private fun ChatBubble(
                 }
             }
         }
-    }
-}
-
-private fun inferEquipment(name: String): String {
-    val low = name.lowercase()
-    return when {
-        low.contains("штанг") -> "Штанга"
-        low.contains("гантел") -> "Гантели"
-        low.contains("гир") -> "Гиря"
-        low.contains("блок") || low.contains("кроссовер") || low.contains("канат") -> "Блок"
-        low.contains("тренаж") || low.contains("смит") || low.contains("хаммер") -> "Тренажёр"
-        low.contains("резин") || low.contains("эспандер") -> "Резинки"
-        else -> "Свой вес"
     }
 }
 

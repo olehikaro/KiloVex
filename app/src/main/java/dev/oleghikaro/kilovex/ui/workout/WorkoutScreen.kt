@@ -135,7 +135,8 @@ fun WorkoutScreen(
     onExploreMuscleExercises: (String) -> Unit = {},
     onAskAi: (String) -> Unit = {},
     onOpenAiProgramWizard: () -> Unit = {},
-    onToast: (String) -> Unit = {}
+    onToast: (String) -> Unit = {},
+    onUndoToast: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -159,11 +160,21 @@ fun WorkoutScreen(
     var programBuilderTarget by remember { mutableStateOf<ProgramBuilderTarget?>(null) }
     var finishResults by remember { mutableStateOf<WorkoutResultsData?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var focusRequest by remember { mutableStateOf<Long?>(null) } // superset partner to open after the set editor
     var editingSetPair by remember { mutableStateOf<Pair<ExerciseEntity, WorkoutSetEntity>?>(null) }
     var activeDetailExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
 
     val recommendedTemplateId = remember(templates, completedSessions) {
         TrainingMath.pickNextTemplateId(templates, completedSessions.firstOrNull()?.templateId)
+    }
+
+    // Records are always derived from the current sets, so edits and deletions never leave a stale trophy
+    suspend fun refreshRecords(sessionId: Long, exerciseId: Long) {
+        val dao = graph.db.workoutDao()
+        val history = dao.getHistoricalWorkingSets(exerciseId, sessionId)
+        val exerciseSets = dao.getSetsForSession(sessionId).filter { it.exerciseId == exerciseId }
+        val records = TrainingMath.findPersonalRecords(history, exerciseSets)
+        exerciseSets.filter { it.isPR != (it.id in records) }.forEach { dao.updateSet(it.copy(isPR = it.id in records)) }
     }
 
     val session = activeSession
@@ -373,6 +384,12 @@ fun WorkoutScreen(
 
         val prevSetsCache = remember(session.id) { mutableStateMapOf<Long, List<WorkoutSetEntity>>() }
         var focusedExerciseId by remember(session.id) { mutableStateOf<Long?>(null) }
+        LaunchedEffect(focusRequest) {
+            focusRequest?.let {
+                focusedExerciseId = it
+                focusRequest = null
+            }
+        }
 
         val rawExerciseIds = remember(sets) {
             sets.map { it.exerciseId }.distinct()
@@ -572,7 +589,10 @@ fun WorkoutScreen(
                                 weightKg = TrainingMath.sanitizeWeight(updated.weightKg, maxKg),
                                 reps = TrainingMath.sanitizeReps(updated.reps)
                             )
-                            scope.launch { graph.db.workoutDao().updateSet(safe) }
+                            scope.launch {
+                                graph.db.workoutDao().updateSet(safe)
+                                refreshRecords(safe.sessionId, safe.exerciseId)
+                            }
                         },
                         onToggleComplete = { ws ->
                             scope.launch {
@@ -581,18 +601,19 @@ fun WorkoutScreen(
                                     onToast("Укажи количество повторений (> 0)")
                                     return@launch
                                 }
-                                var isPr = false
-                                if (newDone && ws.setType != "W" && ws.reps > 0) {
-                                    if (ws.weightKg > 0) {
-                                        val history = graph.db.workoutDao().getHistoricalWorkingSets(ws.exerciseId, session.id)
-                                        val prev1RM = history.maxOfOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: 0.0
-                                        val prevMaxW = history.maxOfOrNull { it.weightKg } ?: 0.0
-                                        isPr = TrainingMath.isNewPR(ws.weightKg, ws.reps, ws.setType, prev1RM, prevMaxW)
+                                graph.db.workoutDao().updateSet(ws.copy(isCompleted = newDone))
+                                refreshRecords(ws.sessionId, ws.exerciseId)
+                                if (newDone && ws.setType != "W") {
+                                    val fresh = graph.db.workoutDao().getSetsForSession(session.id)
+                                    val partner = TrainingMath.nextInSuperset(ws.exerciseId, exerciseOrder.toList(), fresh)
+                                    if (partner != null) {
+                                        // Superset: go straight to the paired exercise, rest only after the full round
+                                        focusedExerciseId = partner
+                                    } else {
+                                        // Start rest timer for ALL completed working sets (including bodyweight!)
+                                        RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex?.name.orEmpty())
                                     }
-                                    // Start rest timer for ALL completed working sets (including bodyweight!)
-                                    RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex?.name.orEmpty())
                                 }
-                                graph.db.workoutDao().updateSet(ws.copy(isCompleted = newDone, isPR = isPr))
                             }
                         },
                         onAddSet = {
@@ -618,8 +639,33 @@ fun WorkoutScreen(
                         },
                         onDeleteExercise = {
                             scope.launch {
+                                val orderBefore = exerciseOrder.toList()
                                 exSets.forEach { graph.db.workoutDao().deleteSet(it) }
                                 focusedExerciseId = null
+                                onUndoToast("Удалено: ${ex?.name ?: "упражнение"}") {
+                                    // The saved ids are inserted back, so sets and the drag order return as they were
+                                    graph.prefs.saveActiveExerciseOrder(session.id, orderBefore)
+                                    exerciseOrder.clear()
+                                    exerciseOrder.addAll(orderBefore)
+                                    graph.appScope.launch {
+                                        if (graph.db.workoutDao().getActiveSession()?.id == session.id) {
+                                            graph.db.workoutDao().insertSets(exSets)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        supersetPartners = exSets.firstOrNull()?.supersetGroup?.let { g ->
+                            groupedExerciseIds.filter { id ->
+                                id != currentFocusedId && sets.any { it.exerciseId == id && it.supersetGroup == g }
+                            }.mapNotNull { exById[it]?.name }
+                        }.orEmpty(),
+                        nextExerciseName = groupedExerciseIds.getOrNull(focusedIdx + 1)?.let { exById[it]?.name },
+                        onToggleSuperset = {
+                            scope.launch {
+                                graph.db.workoutDao().insertSets(
+                                    TrainingMath.toggleSuperset(currentFocusedId, groupedExerciseIds.getOrNull(focusedIdx + 1), sets)
+                                )
                             }
                         },
                         onPrev = if (focusedIdx > 0) ({ focusedExerciseId = groupedExerciseIds[focusedIdx - 1] }) else null,
@@ -699,6 +745,7 @@ fun WorkoutScreen(
                         graph.db.workoutDao().updateSet(
                             ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir)
                         )
+                        refreshRecords(ws.sessionId, ws.exerciseId)
                     }
                 },
                 onComplete = { wKg, reps, type, rir ->
@@ -708,24 +755,38 @@ fun WorkoutScreen(
                             onToast("Укажи количество повторений (> 0)")
                             return@launch
                         }
-                        var isPr = false
-                        if (type != "W" && reps > 0) {
-                            if (wKg > 0) {
-                                val history = graph.db.workoutDao().getHistoricalWorkingSets(ws.exerciseId, ws.sessionId)
-                                val prev1RM = history.maxOfOrNull { TrainingMath.epley1RM(it.weightKg, it.reps) } ?: 0.0
-                                val prevMaxW = history.maxOfOrNull { it.weightKg } ?: 0.0
-                                isPr = TrainingMath.isNewPR(wKg, reps, type, prev1RM, prevMaxW)
-                            }
-                            RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex.name)
-                        }
                         graph.db.workoutDao().updateSet(
-                            ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir, isCompleted = true, isPR = isPr)
+                            ws.copy(weightKg = wKg, reps = reps, setType = type, rir = rir, isCompleted = true)
                         )
+                        refreshRecords(ws.sessionId, ws.exerciseId)
+                        if (type != "W") {
+                            val fresh = graph.db.workoutDao().getSetsForSession(ws.sessionId)
+                            val order = TrainingMath.mergeExerciseOrder(
+                                graph.prefs.getActiveExerciseOrder(ws.sessionId), fresh.map { it.exerciseId }.distinct()
+                            )
+                            val partner = TrainingMath.nextInSuperset(ws.exerciseId, order, fresh)
+                            if (partner != null) {
+                                focusRequest = partner
+                            } else {
+                                RestTimerBus.start(context, ws.restSeconds.takeIf { it > 0 } ?: defaultRestSec, ex.name)
+                            }
+                        }
                     }
                 },
                 onDelete = {
                     editingSetPair = null
-                    scope.launch { graph.db.workoutDao().deleteSet(ws) }
+                    scope.launch {
+                        graph.db.workoutDao().deleteSet(ws)
+                        refreshRecords(ws.sessionId, ws.exerciseId)
+                        onUndoToast("Подход удалён") {
+                            graph.appScope.launch {
+                                if (graph.db.workoutDao().getActiveSession()?.id == ws.sessionId) {
+                                    graph.db.workoutDao().insertSet(ws)
+                                    refreshRecords(ws.sessionId, ws.exerciseId)
+                                }
+                            }
+                        }
+                    }
                 }
             )
         }

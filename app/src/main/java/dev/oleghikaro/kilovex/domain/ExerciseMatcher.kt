@@ -9,6 +9,21 @@ import dev.oleghikaro.kilovex.data.ExerciseMuscleCrossRef
  */
 object ExerciseMatcher {
 
+    const val AI_EXERCISE_NOTE = "Добавлено ИИ-тренером KiloVex"
+
+    fun inferEquipment(name: String): String {
+        val low = name.lowercase()
+        return when {
+            low.contains("штанг") -> "Штанга"
+            low.contains("гантел") -> "Гантели"
+            low.contains("гир") -> "Гиря"
+            low.contains("блок") || low.contains("кроссовер") || low.contains("канат") -> "Блок"
+            low.contains("тренаж") || low.contains("смит") || low.contains("хаммер") -> "Тренажёр"
+            low.contains("резин") || low.contains("эспандер") -> "Резинки"
+            else -> "Свой вес"
+        }
+    }
+
     private val NON_WORD_REGEX = Regex("[^a-zа-я0-9]+")
     private val PARENS_REGEX = Regex("\\([^)]*\\)")
     private val STOP_WORDS = setOf(

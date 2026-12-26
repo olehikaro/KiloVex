@@ -128,8 +128,8 @@ fun WorkoutCalendarHome(
     val thisMonthCount = remember(sessionsByDate, displayedMonth) {
         sessionsByDate.keys.count { YearMonth.from(it) == displayedMonth }
     }
-    val streakDays = remember(completedSessions) {
-        TrainingMath.computeStreakDays(completedSessions.map { it.startedAt })
+    val streakWeeks = remember(completedSessions) {
+        TrainingMath.computeStreakWeeks(completedSessions.map { it.startedAt })
     }
     val weekAgoMs = remember { System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000 }
     val weeklyVolume = remember(completedSessions) {
@@ -270,7 +270,7 @@ fun WorkoutCalendarHome(
                     // Clean 3-column inline telemetry footer
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KiloColors.Hairline))
                     Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CalendarMetric("СТРИК", "$streakDays дн", KiloColors.Crimson, Modifier.weight(1f))
+                        CalendarMetric("СТРИК", "$streakWeeks нед", KiloColors.Crimson, Modifier.weight(1f))
                         Box(modifier = Modifier.width(1.dp).height(22.dp).background(KiloColors.Hairline))
                         CalendarMetric("ЗА МЕСЯЦ", "$thisMonthCount тр", KiloColors.Ember, Modifier.weight(1f))
                         Box(modifier = Modifier.width(1.dp).height(22.dp).background(KiloColors.Hairline))

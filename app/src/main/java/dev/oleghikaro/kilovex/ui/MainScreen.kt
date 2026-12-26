@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,6 +65,7 @@ import dev.oleghikaro.kilovex.ui.workout.WorkoutScreen
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     WORKOUT("workout", "Треня", Icons.Default.CalendarMonth),
@@ -112,6 +114,19 @@ fun MainScreen(graph: AppGraph) {
         snackbarDismissJob = scope.launch {
             delay(2200L)
             snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    // Deletion can be reverted for a few seconds
+    fun showUndoToast(msg: String, onUndo: () -> Unit) {
+        snackbarJob?.cancel()
+        snackbarDismissJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarJob = scope.launch {
+            val result = withTimeoutOrNull(5000L) {
+                snackbarHostState.showSnackbar(message = msg, actionLabel = "Отменить", duration = SnackbarDuration.Indefinite)
+            }
+            if (result == SnackbarResult.ActionPerformed) onUndo()
         }
     }
 
@@ -205,7 +220,8 @@ fun MainScreen(graph: AppGraph) {
                         },
                         onAskAi = ::openCoachWithPrompt,
                         onOpenAiProgramWizard = ::openCoachProgramWizard,
-                        onToast = ::showToast
+                        onToast = ::showToast,
+                        onUndoToast = ::showUndoToast
                     )
                 }
                 composable(Dest.BODY.route) {
